@@ -6,6 +6,13 @@ pub const ERR_OUTPUT_TOO_LARGE: i32 = -2147483647i32
 // Type tags used in the length-prefixed wire format.
 pub const TAG_INT: u8 = 0u8
 pub const TAG_TEXT: u8 = 1u8
+pub const TAG_NULL: u8 = 2u8
+
+// Column constraint bitmask flags for create_table.
+pub const FLAG_PK: u8 = 1u8
+pub const FLAG_UNIQUE: u8 = 2u8
+pub const FLAG_NOT_NULL: u8 = 4u8
+pub const FLAG_ALL: u8 = 7u8
 
 pub struct DecodeError {
     pub msg: str
@@ -18,6 +25,7 @@ pub struct Cursor {
 pub struct CreateTableReq {
     pub table: str
     pub columns: Vec<blooddb.Column>
+    pub constraints: Vec<blooddb.ColumnConstraints>
 }
 
 pub struct InsertReq {
@@ -30,6 +38,20 @@ pub struct SelectAllReq {
 }
 
 pub struct SelectWhereReq {
+    pub table: str
+    pub column: str
+    pub target: blooddb.Value
+}
+
+pub struct UpdateWhereReq {
+    pub table: str
+    pub filter_column: str
+    pub filter_target: blooddb.Value
+    pub set_column: str
+    pub new_value: blooddb.Value
+}
+
+pub struct DeleteWhereReq {
     pub table: str
     pub column: str
     pub target: blooddb.Value
@@ -89,6 +111,18 @@ pub fn read_col_type(buf: [u8], mut c: Cursor) -> blooddb.ColType fails { Decode
     }
 }
 
+pub fn read_constraints(buf: [u8], mut c: Cursor) -> blooddb.ColumnConstraints fails { DecodeError } {
+    let flags = read_u8(buf, mut c)?
+    if (flags & (255u8 ^ FLAG_ALL)) != 0u8 {
+        fail DecodeError { msg: "malformed request: unknown constraint flags $flags" }
+    }
+    blooddb.ColumnConstraints {
+        primary_key: (flags & FLAG_PK) != 0u8,
+        unique: (flags & FLAG_UNIQUE) != 0u8,
+        not_null: (flags & FLAG_NOT_NULL) != 0u8,
+    }
+}
+
 // Strict signed 64-bit decimal integer parser:
 // Rejects empty strings, whitespace, decimals (12.5), letters (abc), and values outside i64 range.
 pub fn parse_strict_i64(s: str) -> i64 fails { DecodeError } {
@@ -107,14 +141,12 @@ pub fn parse_strict_i64(s: str) -> i64 fails { DecodeError } {
     if start >= s.len() {
         fail DecodeError { msg: "invalid integer: \"$s\"" }
     }
-    // Check that every remaining byte is an ASCII digit '0'..'9'.
     for i in start..s.len() {
         let b = s.byte(i)
         if b < '0' || b > '9' {
             fail DecodeError { msg: "invalid integer: \"$s\"" }
         }
     }
-    // Accumulate magnitude in u64 to detect exact i64 overflow safely.
     let limit: u64 = if neg { 9223372036854775808u64 } else { 9223372036854775807u64 }
     let acc: u64 = 0u64
     for i in start..s.len() {
@@ -136,14 +168,18 @@ pub fn parse_strict_i64(s: str) -> i64 fails { DecodeError } {
 }
 
 pub fn read_value(buf: [u8], mut c: Cursor) -> blooddb.Value fails { DecodeError } {
-    let t = read_col_type(buf, mut c)?
-    let raw = read_str(buf, mut c)?
-    match t {
-        blooddb.ColType.Int => {
-            let n = parse_strict_i64(raw)?
-            blooddb.Value.Int { value: n }
-        },
-        blooddb.ColType.Text => blooddb.Value.Text { value: raw },
+    let tag = read_u8(buf, mut c)?
+    if tag == TAG_NULL {
+        blooddb.Value.Null
+    } else if tag == TAG_INT {
+        let raw = read_str(buf, mut c)?
+        let n = parse_strict_i64(raw)?
+        blooddb.Value.Int { value: n }
+    } else if tag == TAG_TEXT {
+        let raw = read_str(buf, mut c)?
+        blooddb.Value.Text { value: raw }
+    } else {
+        fail DecodeError { msg: "malformed request: unknown value tag $tag" }
     }
 }
 
@@ -152,13 +188,16 @@ pub fn decode_create_table(buf: [u8]) -> CreateTableReq fails { DecodeError } {
     let table = read_str(buf, mut c)?
     let count = read_u32_le(buf, mut c)?.to_u64()
     let cols: Vec<blooddb.Column> = []
+    let cons: Vec<blooddb.ColumnConstraints> = []
     for _ in 0..count {
         let name = read_str(buf, mut c)?
         let col_type = read_col_type(buf, mut c)?
+        let flags = read_constraints(buf, mut c)?
         cols.push(blooddb.Column { name: name, col_type: col_type })
+        cons.push(flags)
     }
     ensure_end(buf, c)?
-    CreateTableReq { table: table, columns: move cols }
+    CreateTableReq { table: table, columns: move cols, constraints: move cons }
 }
 
 pub fn decode_insert(buf: [u8]) -> InsertReq fails { DecodeError } {
@@ -190,6 +229,32 @@ pub fn decode_select_where(buf: [u8]) -> SelectWhereReq fails { DecodeError } {
     SelectWhereReq { table: table, column: column, target: move target }
 }
 
+pub fn decode_update_where(buf: [u8]) -> UpdateWhereReq fails { DecodeError } {
+    let c = Cursor { pos: 0u64 }
+    let table = read_str(buf, mut c)?
+    let filter_column = read_str(buf, mut c)?
+    let filter_target = read_value(buf, mut c)?
+    let set_column = read_str(buf, mut c)?
+    let new_value = read_value(buf, mut c)?
+    ensure_end(buf, c)?
+    UpdateWhereReq {
+        table: table,
+        filter_column: filter_column,
+        filter_target: move filter_target,
+        set_column: set_column,
+        new_value: move new_value,
+    }
+}
+
+pub fn decode_delete_where(buf: [u8]) -> DeleteWhereReq fails { DecodeError } {
+    let c = Cursor { pos: 0u64 }
+    let table = read_str(buf, mut c)?
+    let column = read_str(buf, mut c)?
+    let target = read_value(buf, mut c)?
+    ensure_end(buf, c)?
+    DeleteWhereReq { table: table, column: column, target: move target }
+}
+
 // Output helpers: never silently truncate!
 pub fn push_u32_le(mut out: std.bytes.Bytes, v: u32) {
     out.push_byte((v & 255u32).to_u8())
@@ -207,6 +272,7 @@ pub fn value_to_display(v: blooddb.Value) -> str {
     match v {
         blooddb.Value.Int { value } => "$value",
         blooddb.Value.Text { value } => value.clone(),
+        blooddb.Value.Null => "NULL",
     }
 }
 
@@ -219,7 +285,19 @@ pub fn encode_rows(columns: Vec<blooddb.Column>, rows: Vec<blooddb.Row>) -> Vec<
     push_u32_le(mut b, rows.len().to_u32())
     for row in rows {
         for v in row.values {
-            push_lp_str(mut b, value_to_display(v))
+            match v {
+                blooddb.Value.Int { value } => {
+                    b.push_byte(TAG_INT)
+                    push_lp_str(mut b, "$value")
+                },
+                blooddb.Value.Text { value } => {
+                    b.push_byte(TAG_TEXT)
+                    push_lp_str(mut b, value)
+                },
+                blooddb.Value.Null => {
+                    b.push_byte(TAG_NULL)
+                },
+            }
         }
     }
     std.bytes.Bytes.into_vec(move b)

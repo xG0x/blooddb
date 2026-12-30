@@ -12,10 +12,34 @@ pub struct Column {
     pub col_type: ColType
 }
 
+@derive(Copy, Eq)
+pub struct ColumnConstraints {
+    pub primary_key: bool
+    pub unique: bool
+    pub not_null: bool
+}
+
+pub fn ColumnConstraints.none() -> ColumnConstraints {
+    ColumnConstraints { primary_key: false, unique: false, not_null: false }
+}
+
+pub fn ColumnConstraints.pk() -> ColumnConstraints {
+    ColumnConstraints { primary_key: true, unique: true, not_null: true }
+}
+
+pub fn ColumnConstraints.unique_only() -> ColumnConstraints {
+    ColumnConstraints { primary_key: false, unique: true, not_null: false }
+}
+
+pub fn ColumnConstraints.not_null_only() -> ColumnConstraints {
+    ColumnConstraints { primary_key: false, unique: false, not_null: true }
+}
+
 @derive(Eq)
 pub enum Value {
     Int { value: i64 },
     Text { value: str },
+    Null,
 }
 
 @derive(Eq)
@@ -32,12 +56,17 @@ pub enum Error {
     UnknownColumn { table: str, column: str },
     WrongValueCount { table: str, expected: u64, got: u64 },
     WrongType { table: str, column: str, expected: ColType, got: ColType },
+    MultiplePrimaryKeys { table: str },
+    NullViolation { table: str, column: str },
+    PrimaryKeyViolation { table: str, column: str, value: Value },
+    UniqueViolation { table: str, column: str, value: Value },
 }
 
-pub fn col_type_of(v: Value) -> ColType {
+pub fn col_type_of_opt(v: Value) -> Option<ColType> {
     match v {
-        Value.Int { .. } => ColType.Int,
-        Value.Text { .. } => ColType.Text,
+        Value.Int { .. } => .Some(ColType.Int),
+        Value.Text { .. } => .Some(ColType.Text),
+        Value.Null => .None,
     }
 }
 
@@ -52,6 +81,7 @@ pub fn format_value(v: Value) -> str {
     match v {
         Value.Int { value } => "$value",
         Value.Text { value } => "\"$value\"",
+        Value.Null => "null",
     }
 }
 
@@ -72,5 +102,9 @@ pub fn format_error(err: Error) -> str {
         Error.UnknownColumn { table, column } => "unknown column $column in table $table",
         Error.WrongValueCount { table, expected, got } => "wrong value count for table $table: expected $expected, got $got",
         Error.WrongType { table, column, expected, got } => "wrong type for column $column in table $table: expected ${format_col_type(expected)}, got ${format_col_type(got)}",
+        Error.MultiplePrimaryKeys { table } => "table $table cannot have more than one primary key column",
+        Error.NullViolation { table, column } => "null value not allowed in column $column of table $table",
+        Error.PrimaryKeyViolation { table, column, value } => "duplicate primary key value ${format_value(value)} for column $column in table $table",
+        Error.UniqueViolation { table, column, value } => "duplicate unique value ${format_value(value)} for column $column in table $table",
     }
 }

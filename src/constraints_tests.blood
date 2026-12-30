@@ -1,0 +1,269 @@
+namespace blooddb
+
+fn constrained_users_db() -> Database fails { Error } {
+    let db = Database.new()
+    db.create_table_with_constraints(
+        "users",
+        [
+            Column { name: "id", col_type: ColType.Int },
+            Column { name: "email", col_type: ColType.Text },
+            Column { name: "name", col_type: ColType.Text },
+            Column { name: "note", col_type: ColType.Text },
+            Column { name: "group_id", col_type: ColType.Int },
+        ],
+        [
+            ColumnConstraints.pk(),
+            ColumnConstraints.unique_only(),
+            ColumnConstraints.not_null_only(),
+            ColumnConstraints.none(),
+            ColumnConstraints.none(),
+        ],
+    )?
+    db.insert("users", [
+        Value.Int { value: 1 },
+        Value.Text { value: "ada@example.com" },
+        Value.Text { value: "Ada" },
+        Value.Text { value: "" },
+        Value.Int { value: 10 },
+    ])?
+    db.insert("users", [
+        Value.Int { value: 2 },
+        Value.Text { value: "ben@example.com" },
+        Value.Text { value: "Ben" },
+        Value.Null,
+        Value.Int { value: 10 },
+    ])?
+    db.insert("users", [
+        Value.Int { value: 3 },
+        Value.Null,
+        Value.Text { value: "Cara" },
+        Value.Null,
+        Value.Int { value: 20 },
+    ])?
+    db
+}
+
+test "create_table_with_constraints rejects multiple primary keys and leaves db unchanged" {
+    let db = Database.new()
+    let err: Option<Error> = try {
+        db.create_table_with_constraints(
+            "bad",
+            [
+                Column { name: "a", col_type: ColType.Int },
+                Column { name: "b", col_type: ColType.Int },
+            ],
+            [ColumnConstraints.pk(), ColumnConstraints.pk()],
+        )?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert err == .Some(Error.MultiplePrimaryKeys { table: "bad" })
+    assert db.table_count() == 0
+}
+
+test "empty string and null stay distinct and null filter means IS NULL" {
+    let db = constrained_users_db()?
+
+    let null_notes = db.select_where("users", "note", Value.Null)?
+    assert null_notes.len() == 2
+    assert null_notes[0].values[0] == Value.Int { value: 2 }
+    assert null_notes[1].values[0] == Value.Int { value: 3 }
+
+    let empty_notes = db.select_where("users", "note", Value.Text { value: "" })?
+    assert empty_notes.len() == 1
+    assert empty_notes[0].values[0] == Value.Int { value: 1 }
+
+    // Update rows where note IS NULL
+    let updated = db.update_where("users", "note", Value.Null, "note", Value.Text { value: "filled" })?
+    assert updated == 2
+    assert db.select_where("users", "note", Value.Null)?.is_empty()
+    assert db.select_where("users", "note", Value.Text { value: "" })?.len() == 1
+
+    // Set one note back to null and delete where note IS NULL
+    let _ = db.update_where("users", "id", Value.Int { value: 2 }, "note", Value.Null)?
+    let deleted = db.delete_where("users", "note", Value.Null)?
+    assert deleted == 1
+    assert db.select_all("users")?.len() == 2
+}
+
+test "primary key, unique, and not null constraints on insert" {
+    let db = constrained_users_db()?
+
+    // Multiple NULLs are allowed in a non-PK UNIQUE column.
+    db.insert("users", [
+        Value.Int { value: 4 },
+        Value.Null,
+        Value.Text { value: "Dee" },
+        Value.Null,
+        Value.Int { value: 20 },
+    ])?
+    assert db.select_all("users")?.len() == 4
+
+    // Duplicate primary key rejected, table unchanged.
+    let pk_dup: Option<Error> = try {
+        db.insert("users", [
+            Value.Int { value: 1 },
+            Value.Text { value: "new@example.com" },
+            Value.Text { value: "X" },
+            Value.Null,
+            Value.Int { value: 10 },
+        ])?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert pk_dup == .Some(Error.PrimaryKeyViolation { table: "users", column: "id", value: Value.Int { value: 1 } })
+    assert db.select_all("users")?.len() == 4
+
+    // Null primary key rejected.
+    let pk_null: Option<Error> = try {
+        db.insert("users", [
+            Value.Null,
+            Value.Text { value: "n@example.com" },
+            Value.Text { value: "X" },
+            Value.Null,
+            Value.Int { value: 10 },
+        ])?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert pk_null == .Some(Error.NullViolation { table: "users", column: "id" })
+
+    // Duplicate unique rejected.
+    let uq_dup: Option<Error> = try {
+        db.insert("users", [
+            Value.Int { value: 5 },
+            Value.Text { value: "ada@example.com" },
+            Value.Text { value: "X" },
+            Value.Null,
+            Value.Int { value: 10 },
+        ])?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert uq_dup == .Some(Error.UniqueViolation { table: "users", column: "email", value: Value.Text { value: "ada@example.com" } })
+
+    // Null in NOT NULL column rejected.
+    let nn_err: Option<Error> = try {
+        db.insert("users", [
+            Value.Int { value: 6 },
+            Value.Text { value: "ok@example.com" },
+            Value.Null,
+            Value.Null,
+            Value.Int { value: 10 },
+        ])?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert nn_err == .Some(Error.NullViolation { table: "users", column: "name" })
+    assert db.select_all("users")?.len() == 4
+}
+
+test "update_where is atomic when multi-row update violates unique or primary key" {
+    let db = constrained_users_db()?
+    let before = db.select_all("users")?
+
+    // Two rows have group_id = 10; setting both emails to the same value must fail atomically.
+    let err_uq: Option<Error> = try {
+        let _ = db.update_where(
+            "users",
+            "group_id",
+            Value.Int { value: 10 },
+            "email",
+            Value.Text { value: "same@example.com" },
+        )?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert err_uq == .Some(Error.UniqueViolation {
+        table: "users",
+        column: "email",
+        value: Value.Text { value: "same@example.com" },
+    })
+    assert db.select_all("users")? == before
+
+    // Updating group_id = 10 rows to id = 99 must fail with PrimaryKeyViolation and leave all rows unchanged.
+    let err_pk: Option<Error> = try {
+        let _ = db.update_where(
+            "users",
+            "group_id",
+            Value.Int { value: 10 },
+            "id",
+            Value.Int { value: 99 },
+        )?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert err_pk == .Some(Error.PrimaryKeyViolation {
+        table: "users",
+        column: "id",
+        value: Value.Int { value: 99 },
+    })
+    assert db.select_all("users")? == before
+
+    // Updating a NOT NULL column to NULL must fail and leave all rows unchanged.
+    let err_nn: Option<Error> = try {
+        let _ = db.update_where("users", "group_id", Value.Int { value: 10 }, "name", Value.Null)?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert err_nn == .Some(Error.NullViolation { table: "users", column: "name" })
+    assert db.select_all("users")? == before
+}
+
+test "update_where and delete_where with zero matches return 0 and change nothing" {
+    let db = constrained_users_db()?
+    let before = db.select_all("users")?
+
+    let up_count = db.update_where(
+        "users",
+        "id",
+        Value.Int { value: 999 },
+        "name",
+        Value.Text { value: "Ghost" },
+    )?
+    assert up_count == 0
+    assert db.select_all("users")? == before
+
+    let del_count = db.delete_where("users", "id", Value.Int { value: 999 })?
+    assert del_count == 0
+    assert db.select_all("users")? == before
+}
+
+test "update_where and delete_where reject errors without changing data" {
+    let db = constrained_users_db()?
+    let before = db.select_all("users")?
+
+    let e1: Option<Error> = try {
+        let _ = db.update_where("users", "id", Value.Int { value: 1 }, "unknown", Value.Int { value: 2 })?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert e1 == .Some(Error.UnknownColumn { table: "users", column: "unknown" })
+
+    let e2: Option<Error> = try {
+        let _ = db.update_where("users", "id", Value.Int { value: 1 }, "name", Value.Int { value: 123 })?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert e2 == .Some(Error.WrongType { table: "users", column: "name", expected: ColType.Text, got: ColType.Int })
+
+    let e3: Option<Error> = try {
+        let _ = db.delete_where("users", "id", Value.Text { value: "bad" })?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert e3 == .Some(Error.WrongType { table: "users", column: "id", expected: ColType.Int, got: ColType.Text })
+
+    assert db.select_all("users")? == before
+}

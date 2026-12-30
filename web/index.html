@@ -17,7 +17,7 @@
     .sub { margin: 0 0 16px; font-size: 12px; color: #8b949e; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 12px;
       margin-bottom: 16px;
     }
@@ -38,8 +38,9 @@
       color: #e6edf3;
       padding: 6px 8px;
     }
-    input, select, textarea { width: 100%; margin-top: 4px; }
-    textarea { resize: vertical; min-height: 44px; }
+    input[type="text"], input:not([type]), select, textarea { width: 100%; margin-top: 4px; }
+    input[type="checkbox"] { width: auto; margin: 0 2px 0 0; }
+    textarea { resize: vertical; min-height: 40px; }
     button {
       margin-top: 10px;
       background: #1f6feb;
@@ -48,10 +49,13 @@
       cursor: pointer;
     }
     button.secondary { background: #21262d; border-color: #30363d; margin-left: 6px; }
-    .row-inline { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
-    .row-inline input { margin-top: 0; flex: 2; }
-    .row-inline select { margin-top: 0; flex: 1; }
+    button.danger { background: #da3633; border-color: #f85149; }
+    .row-inline { display: flex; gap: 6px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
+    .row-inline input:not([type="checkbox"]) { margin-top: 0; flex: 2; min-width: 90px; }
+    .row-inline textarea { margin-top: 0; flex: 2; min-width: 90px; }
+    .row-inline select { margin-top: 0; flex: 1; min-width: 68px; }
     .row-inline button { margin-top: 0; padding: 6px 8px; }
+    .flag { display: inline-flex; align-items: center; font-size: 11px; color: #c9d1d9; margin: 0; }
     #status {
       padding: 8px 10px;
       border-radius: 4px;
@@ -76,11 +80,12 @@
       white-space: pre-wrap;
     }
     th { background: #21262d; color: #4cff9e; }
+    td.null-cell { color: #8b949e; font-style: italic; }
   </style>
 </head>
 <body>
   <h1>BloodDB Playground</h1>
-  <p class="sub">All database logic runs in Blood compiled to WebAssembly. Table &amp; column names are case-sensitive. No SQL, no persistence.</p>
+  <p class="sub">All database logic runs in Blood compiled to WebAssembly. Table &amp; column names are case-sensitive. Filtering by null means IS NULL. No SQL, Firebase, charts, or persistence.</p>
 
   <div id="status">Loading blooddb.wasm...</div>
 
@@ -122,10 +127,56 @@
       <select id="sw-type">
         <option value="0">int</option>
         <option value="1">text</option>
+        <option value="2">null (IS NULL)</option>
       </select>
       <label>Value</label>
       <textarea id="sw-val" placeholder="95"></textarea>
       <button type="button" id="sw-submit">Filter rows</button>
+    </section>
+
+    <section>
+      <h2>5. Update Rows</h2>
+      <label>Table name</label>
+      <input id="up-table" placeholder="students" />
+      <label>Filter column</label>
+      <input id="up-fcol" placeholder="grade" />
+      <label>Filter type</label>
+      <select id="up-ftype">
+        <option value="0">int</option>
+        <option value="1">text</option>
+        <option value="2">null (IS NULL)</option>
+      </select>
+      <label>Filter value</label>
+      <textarea id="up-fval" placeholder="95"></textarea>
+      <label>Set column</label>
+      <input id="up-scol" placeholder="name" />
+      <label>New value type</label>
+      <select id="up-stype">
+        <option value="0">int</option>
+        <option value="1">text</option>
+        <option value="2">null</option>
+      </select>
+      <label>New value</label>
+      <textarea id="up-sval" placeholder="Updated"></textarea>
+      <button type="button" id="up-submit">Update rows</button>
+    </section>
+
+    <section>
+      <h2>6. Delete Rows</h2>
+      <label>Table name</label>
+      <input id="del-table" placeholder="students" />
+      <label>Filter column</label>
+      <input id="del-col" placeholder="id" />
+      <label>Filter type</label>
+      <select id="del-type">
+        <option value="0">int</option>
+        <option value="1">text</option>
+        <option value="2">null (IS NULL)</option>
+      </select>
+      <label>Filter value</label>
+      <textarea id="del-val" placeholder="1"></textarea>
+      <button type="button" class="danger" id="del-submit">Delete rows</button>
+      <button type="button" class="secondary" id="del-cancel" hidden>Cancel</button>
     </section>
   </div>
 
@@ -135,6 +186,12 @@
     const IN_CAP = 65536;
     const OUT_CAP = 65536;
     const ERR_OUTPUT_TOO_LARGE = -2147483647;
+    const FLAG_PK = 1;
+    const FLAG_UNIQUE = 2;
+    const FLAG_NOT_NULL = 4;
+    const TAG_INT = 0;
+    const TAG_TEXT = 1;
+    const TAG_NULL = 2;
     const enc = new TextEncoder();
     const dec = new TextDecoder();
 
@@ -150,12 +207,30 @@
       while (el.firstChild) el.removeChild(el.firstChild);
     }
 
-    function makeFieldRow(container, namePlaceholder, useTextarea) {
+    function bindNullToggle(selectEl, inputEl) {
+      const sync = () => {
+        const isNull = Number(selectEl.value) === TAG_NULL;
+        inputEl.disabled = isNull;
+      };
+      selectEl.addEventListener('change', sync);
+      sync();
+    }
+
+    function makeFlagCheckbox(labelText) {
+      const lbl = document.createElement('label');
+      lbl.className = 'flag';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      lbl.appendChild(cb);
+      lbl.appendChild(document.createTextNode(labelText));
+      return { lbl, cb };
+    }
+
+    function makeColumnRow(container, placeholder) {
       const row = document.createElement('div');
       row.className = 'row-inline';
-      const valInput = document.createElement(useTextarea ? 'textarea' : 'input');
-      valInput.placeholder = namePlaceholder;
-      if (useTextarea) valInput.rows = 1;
+      const nameInput = document.createElement('input');
+      nameInput.placeholder = placeholder;
       const typeSelect = document.createElement('select');
       const optInt = document.createElement('option');
       optInt.value = '0';
@@ -165,28 +240,67 @@
       optText.textContent = 'text';
       typeSelect.appendChild(optInt);
       typeSelect.appendChild(optText);
+
+      const pk = makeFlagCheckbox('PK');
+      const uq = makeFlagCheckbox('UQ');
+      const nn = makeFlagCheckbox('NN');
+      pk.cb.dataset.flag = 'pk';
+      uq.cb.dataset.flag = 'uq';
+      nn.cb.dataset.flag = 'nn';
+
       const rm = document.createElement('button');
       rm.type = 'button';
       rm.className = 'secondary';
       rm.textContent = '×';
       rm.addEventListener('click', () => container.removeChild(row));
-      if (useTextarea) {
-        row.appendChild(typeSelect);
-        row.appendChild(valInput);
-      } else {
-        row.appendChild(valInput);
-        row.appendChild(typeSelect);
+
+      row.appendChild(nameInput);
+      row.appendChild(typeSelect);
+      row.appendChild(pk.lbl);
+      row.appendChild(uq.lbl);
+      row.appendChild(nn.lbl);
+      row.appendChild(rm);
+      container.appendChild(row);
+    }
+
+    function makeValueRow(container, placeholder) {
+      const row = document.createElement('div');
+      row.className = 'row-inline';
+      const typeSelect = document.createElement('select');
+      for (const [val, txt] of [['0', 'int'], ['1', 'text'], ['2', 'null']]) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = txt;
+        typeSelect.appendChild(opt);
       }
+      const valInput = document.createElement('textarea');
+      valInput.placeholder = placeholder;
+      valInput.rows = 1;
+      bindNullToggle(typeSelect, valInput);
+
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'secondary';
+      rm.textContent = '×';
+      rm.addEventListener('click', () => container.removeChild(row));
+
+      row.appendChild(typeSelect);
+      row.appendChild(valInput);
       row.appendChild(rm);
       container.appendChild(row);
     }
 
     const ctCols = document.getElementById('ct-cols');
     const insVals = document.getElementById('ins-vals');
-    makeFieldRow(ctCols, 'id', false);
-    makeFieldRow(insVals, 'value', true);
-    document.getElementById('ct-add-col').addEventListener('click', () => makeFieldRow(ctCols, 'column', false));
-    document.getElementById('ins-add-val').addEventListener('click', () => makeFieldRow(insVals, 'value', true));
+    makeColumnRow(ctCols, 'id');
+    makeValueRow(insVals, 'value');
+    document.getElementById('ct-add-col').addEventListener('click', () => makeColumnRow(ctCols, 'column'));
+    document.getElementById('ins-add-val').addEventListener('click', () => makeValueRow(insVals, 'value'));
+
+    bindNullToggle(document.getElementById('sw-type'), document.getElementById('sw-val'));
+    bindNullToggle(document.getElementById('up-ftype'), document.getElementById('up-fval'));
+    bindNullToggle(document.getElementById('up-stype'), document.getElementById('up-sval'));
+    bindNullToggle(document.getElementById('del-type'), document.getElementById('del-val'));
 
     // Length-prefixed binary encoder (u32 LE length + UTF-8 bytes)
     class Writer {
@@ -204,6 +318,10 @@
         this.chunks.push(b);
         this.len += b.length;
       }
+      val(tag, text) {
+        this.u8(tag);
+        if (tag !== TAG_NULL) this.str(text);
+      }
       finish() {
         const out = new Uint8Array(this.len);
         let off = 0;
@@ -215,6 +333,7 @@
     function decodeRows(bytes) {
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       let pos = 0;
+      const u8 = () => bytes[pos++];
       const u32 = () => {
         const v = dv.getUint32(pos, true);
         pos += 4;
@@ -233,7 +352,14 @@
       const rows = [];
       for (let r = 0; r < rowCount; r++) {
         const row = [];
-        for (let c = 0; c < colCount; c++) row.push(str());
+        for (let c = 0; c < colCount; c++) {
+          const tag = u8();
+          if (tag === TAG_NULL) {
+            row.push({ isNull: true, text: 'NULL' });
+          } else {
+            row.push({ isNull: false, text: str() });
+          }
+        }
         rows.push(row);
       }
       return { cols, rows };
@@ -257,7 +383,8 @@
         const tr = document.createElement('tr');
         for (const cell of row) {
           const td = document.createElement('td');
-          td.textContent = cell;
+          td.textContent = cell.text;
+          if (cell.isNull) td.className = 'null-cell';
           tr.appendChild(td);
         }
         tbody.appendChild(tr);
@@ -303,8 +430,13 @@
       const rows = Array.from(ctCols.children);
       w.u32(rows.length);
       for (const r of rows) {
-        w.str(r.querySelector('input').value);
+        w.str(r.querySelector('input:not([type="checkbox"])').value);
         w.u8(Number(r.querySelector('select').value));
+        let flags = 0;
+        if (r.querySelector('[data-flag="pk"]').checked) flags |= FLAG_PK;
+        if (r.querySelector('[data-flag="uq"]').checked) flags |= FLAG_UNIQUE;
+        if (r.querySelector('[data-flag="nn"]').checked) flags |= FLAG_NOT_NULL;
+        w.u8(flags);
       }
       const res = callWasm(e.web_create_table, w.finish());
       if (res !== null) setStatus('ok', dec.decode(res));
@@ -316,8 +448,7 @@
       const rows = Array.from(insVals.children);
       w.u32(rows.length);
       for (const r of rows) {
-        w.u8(Number(r.querySelector('select').value));
-        w.str(r.querySelector('textarea').value);
+        w.val(Number(r.querySelector('select').value), r.querySelector('textarea').value);
       }
       const res = callWasm(e.web_insert, w.finish());
       if (res !== null) setStatus('ok', dec.decode(res));
@@ -338,14 +469,58 @@
       const w = new Writer();
       w.str(document.getElementById('sw-table').value);
       w.str(document.getElementById('sw-col').value);
-      w.u8(Number(document.getElementById('sw-type').value));
-      w.str(document.getElementById('sw-val').value);
+      w.val(Number(document.getElementById('sw-type').value), document.getElementById('sw-val').value);
       const res = callWasm(e.web_select_where, w.finish());
       if (res !== null) {
         const { cols, rows } = decodeRows(res);
         renderRows(cols, rows);
         setStatus('ok', `Returned ${rows.length} matching row(s).`);
       }
+    });
+
+    document.getElementById('up-submit').addEventListener('click', () => {
+      const w = new Writer();
+      w.str(document.getElementById('up-table').value);
+      w.str(document.getElementById('up-fcol').value);
+      w.val(Number(document.getElementById('up-ftype').value), document.getElementById('up-fval').value);
+      w.str(document.getElementById('up-scol').value);
+      w.val(Number(document.getElementById('up-stype').value), document.getElementById('up-sval').value);
+      const res = callWasm(e.web_update_where, w.finish());
+      if (res !== null) setStatus('ok', dec.decode(res));
+    });
+
+    // Delete requires a second confirm click.
+    const delBtn = document.getElementById('del-submit');
+    const delCancel = document.getElementById('del-cancel');
+    let delArmed = false;
+
+    function resetDeleteConfirm() {
+      delArmed = false;
+      delBtn.textContent = 'Delete rows';
+      delCancel.hidden = true;
+    }
+
+    delCancel.addEventListener('click', resetDeleteConfirm);
+    for (const id of ['del-table', 'del-col', 'del-type', 'del-val']) {
+      document.getElementById(id).addEventListener('input', resetDeleteConfirm);
+      document.getElementById(id).addEventListener('change', resetDeleteConfirm);
+    }
+
+    delBtn.addEventListener('click', () => {
+      if (!delArmed) {
+        delArmed = true;
+        delBtn.textContent = 'Confirm delete';
+        delCancel.hidden = false;
+        setStatus('ok', 'Click "Confirm delete" to permanently delete matching rows.');
+        return;
+      }
+      resetDeleteConfirm();
+      const w = new Writer();
+      w.str(document.getElementById('del-table').value);
+      w.str(document.getElementById('del-col').value);
+      w.val(Number(document.getElementById('del-type').value), document.getElementById('del-val').value);
+      const res = callWasm(e.web_delete_where, w.finish());
+      if (res !== null) setStatus('ok', dec.decode(res));
     });
   </script>
 </body>

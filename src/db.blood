@@ -3,6 +3,7 @@ namespace blooddb
 pub struct Table {
     pub name: str
     pub columns: Vec<Column>
+    pub constraints: Vec<ColumnConstraints>
     pub rows: Vec<Row>
 }
 
@@ -29,23 +30,134 @@ pub fn Database.table_columns(db: Database, name: str) -> Vec<Column> fails { Er
     [col.clone() for col in table.columns]
 }
 
+fn find_column_index(table: view Table, column_name: str) -> u64 fails { Error } {
+    for i in 0..table.columns.len() {
+        if table.columns[i].name == column_name {
+            return i
+        }
+    }
+    fail Error.UnknownColumn {
+        table: table.name.clone(),
+        column: column_name.clone(),
+    }
+}
+
+fn check_value_type(table_name: str, col: Column, val: Value) fails { Error } {
+    if col_type_of_opt(val) is .Some(got_type) {
+        if got_type != col.col_type {
+            fail Error.WrongType {
+                table: table_name.clone(),
+                column: col.name.clone(),
+                expected: col.col_type,
+                got: got_type,
+            }
+        }
+    }
+}
+
+fn validate_all_rows_constraints(
+    table_name: str,
+    columns: Vec<Column>,
+    constraints: Vec<ColumnConstraints>,
+    rows: Vec<Row>,
+) fails { Error } {
+    for col_idx in 0..columns.len() {
+        let col = columns[col_idx]
+        let c = constraints[col_idx]
+        let forbid_null = c.primary_key || c.not_null
+        let must_be_unique = c.primary_key || c.unique
+        if !forbid_null && !must_be_unique {
+            continue
+        }
+        for r in 0..rows.len() {
+            let v = rows[r].values[col_idx]
+            if v == Value.Null {
+                if forbid_null {
+                    fail Error.NullViolation {
+                        table: table_name.clone(),
+                        column: col.name.clone(),
+                    }
+                }
+                continue
+            }
+            if must_be_unique {
+                for other in (r + 1)..rows.len() {
+                    if rows[other].values[col_idx] == v {
+                        if c.primary_key {
+                            fail Error.PrimaryKeyViolation {
+                                table: table_name.clone(),
+                                column: col.name.clone(),
+                                value: v.clone(),
+                            }
+                        } else {
+                            fail Error.UniqueViolation {
+                                table: table_name.clone(),
+                                column: col.name.clone(),
+                                value: v.clone(),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn Database.create_table(mut db: Database, name: str, move columns: Vec<Column>) fails { Error } {
+    let cons: Vec<ColumnConstraints> = []
+    for _ in 0..columns.len() {
+        cons.push(ColumnConstraints.none())
+    }
+    db.create_table_with_constraints(name, move columns, move cons)?
+}
+
+pub fn Database.create_table_with_constraints(
+    mut db: Database,
+    name: str,
+    move columns: Vec<Column>,
+    move constraints: Vec<ColumnConstraints>,
+) fails { Error } {
     if db.tables.contains_str(name) {
         fail Error.DuplicateTable { table: name.clone() }
     }
     if columns.is_empty() {
         fail Error.EmptyColumns { table: name.clone() }
     }
+    if constraints.len() != columns.len() {
+        fail Error.WrongValueCount {
+            table: name.clone(),
+            expected: columns.len(),
+            got: constraints.len(),
+        }
+    }
     let seen: Set<str> = Set.new()
-    for col in columns {
+    let pk_count: u64 = 0u64
+    let normalized: Vec<ColumnConstraints> = []
+    for i in 0..columns.len() {
+        let col = columns[i]
         if seen.contains(col.name) {
             fail Error.DuplicateColumn { table: name.clone(), column: col.name.clone() }
         }
         seen.insert(col.name.clone())
+        let c = constraints[i]
+        if c.primary_key {
+            pk_count += 1u64
+            if pk_count > 1u64 {
+                fail Error.MultiplePrimaryKeys { table: name.clone() }
+            }
+            normalized.push(ColumnConstraints {
+                primary_key: true,
+                unique: true,
+                not_null: true,
+            })
+        } else {
+            normalized.push(c)
+        }
     }
     let table = Table {
         name: name.clone(),
         columns: move columns,
+        constraints: move normalized,
         rows: [],
     }
     db.tables.insert(name.clone(), move table)
@@ -64,13 +176,35 @@ pub fn Database.insert(mut db: Database, table_name: str, move values: Vec<Value
     }
     for i in 0..table.columns.len() {
         let col = table.columns[i]
-        let got_type = col_type_of(values[i])
-        if got_type != col.col_type {
-            fail Error.WrongType {
-                table: table_name.clone(),
-                column: col.name.clone(),
-                expected: col.col_type,
-                got: got_type,
+        let c = table.constraints[i]
+        let v = values[i]
+        check_value_type(table_name, col, v)?
+        if v == Value.Null {
+            if c.primary_key || c.not_null {
+                fail Error.NullViolation {
+                    table: table_name.clone(),
+                    column: col.name.clone(),
+                }
+            }
+            continue
+        }
+        if c.primary_key || c.unique {
+            for row in table.rows {
+                if row.values[i] == v {
+                    if c.primary_key {
+                        fail Error.PrimaryKeyViolation {
+                            table: table_name.clone(),
+                            column: col.name.clone(),
+                            value: v.clone(),
+                        }
+                    } else {
+                        fail Error.UniqueViolation {
+                            table: table_name.clone(),
+                            column: col.name.clone(),
+                            value: v.clone(),
+                        }
+                    }
+                }
             }
         }
     }
@@ -97,28 +231,8 @@ pub fn Database.select_where(
     let .Some(table) = db.tables.get_view_str(table_name) else {
         fail Error.UnknownTable { table: table_name.clone() }
     }
-    let col_idx: Option<u64> = .None
-    for i in 0..table.columns.len() {
-        if table.columns[i].name == column_name {
-            col_idx = .Some(i)
-        }
-    }
-    let .Some(idx) = col_idx else {
-        fail Error.UnknownColumn {
-            table: table_name.clone(),
-            column: column_name.clone(),
-        }
-    }
-    let expected = table.columns[idx].col_type
-    let got = col_type_of(target)
-    if got != expected {
-        fail Error.WrongType {
-            table: table_name.clone(),
-            column: column_name.clone(),
-            expected: expected,
-            got: got,
-        }
-    }
+    let idx = find_column_index(table, column_name)?
+    check_value_type(table_name, table.columns[idx], target)?
     let out: Vec<Row> = []
     for row in table.rows {
         if row.values[idx] == target {
@@ -126,4 +240,76 @@ pub fn Database.select_where(
         }
     }
     out
+}
+
+pub fn Database.delete_where(
+    mut db: Database,
+    table_name: str,
+    column_name: str,
+    target: Value,
+) -> u64 fails { Error } {
+    let .Some(table) = db.tables.get_view_str(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    let idx = find_column_index(table, column_name)?
+    check_value_type(table_name, table.columns[idx], target)?
+
+    let kept: Vec<Row> = []
+    let deleted: u64 = 0u64
+    for row in table.rows {
+        if row.values[idx] == target {
+            deleted += 1u64
+        } else {
+            kept.push(row.clone())
+        }
+    }
+    if deleted == 0u64 {
+        return 0u64
+    }
+    let .Some(table_owned) = db.tables.remove(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    table_owned.rows = move kept
+    db.tables.insert(table_name.clone(), move table_owned)
+    deleted
+}
+
+pub fn Database.update_where(
+    mut db: Database,
+    table_name: str,
+    filter_column: str,
+    filter_target: Value,
+    set_column: str,
+    new_value: Value,
+) -> u64 fails { Error } {
+    let .Some(table) = db.tables.get_view_str(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    let filter_idx = find_column_index(table, filter_column)?
+    check_value_type(table_name, table.columns[filter_idx], filter_target)?
+    let set_idx = find_column_index(table, set_column)?
+    check_value_type(table_name, table.columns[set_idx], new_value)?
+
+    // Build a candidate copy of all rows first; validate every constraint before committing.
+    let candidate: Vec<Row> = []
+    let updated: u64 = 0u64
+    for row in table.rows {
+        let next_row = row.clone()
+        if next_row.values[filter_idx] == filter_target {
+            next_row.values[set_idx] = new_value.clone()
+            updated += 1u64
+        }
+        candidate.push(move next_row)
+    }
+    if updated == 0u64 {
+        return 0u64
+    }
+    validate_all_rows_constraints(table_name, table.columns, table.constraints, candidate)?
+
+    let .Some(table_owned) = db.tables.remove(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    table_owned.rows = move candidate
+    db.tables.insert(table_name.clone(), move table_owned)
+    updated
 }

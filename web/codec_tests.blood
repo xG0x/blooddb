@@ -56,28 +56,33 @@ test "length-prefixed codec preserves newlines and tabs in text values" {
     assert req.values[1] == blooddb.Value.Text { value: "hello\nworld\t\"ok\"" }
 }
 
-test "decode_create_table handles valid input and rejects bad tag or trailing bytes" {
+test "decode_create_table handles valid input, constraint flags, and rejects bad tag/flags/trailing bytes" {
     let good = build_bytes() { mut b =>
         push_lp_str(mut b, "students")
         push_u32_le(mut b, 2u32)
         push_lp_str(mut b, "id")
         b.push_byte(TAG_INT)
+        b.push_byte(FLAG_PK)
         push_lp_str(mut b, "name")
         b.push_byte(TAG_TEXT)
+        b.push_byte(FLAG_UNIQUE | FLAG_NOT_NULL)
     }
     let req = decode_create_table(good.view_of())?
     assert req.table == "students"
     assert req.columns.len() == 2
     assert req.columns[0].name == "id"
     assert req.columns[0].col_type == blooddb.ColType.Int
+    assert req.constraints[0].primary_key
     assert req.columns[1].name == "name"
     assert req.columns[1].col_type == blooddb.ColType.Text
+    assert req.constraints[1].unique && req.constraints[1].not_null && !req.constraints[1].primary_key
 
     let bad_tag = build_bytes() { mut b =>
         push_lp_str(mut b, "t")
         push_u32_le(mut b, 1u32)
         push_lp_str(mut b, "c")
         b.push_byte(9u8)
+        b.push_byte(0u8)
     }
     let bad_tag_err = try {
         let _ = decode_create_table(bad_tag.view_of())?
@@ -86,6 +91,21 @@ test "decode_create_table handles valid input and rejects bad tag or trailing by
         DecodeError { .. } => true,
     }
     assert bad_tag_err
+
+    let bad_flags = build_bytes() { mut b =>
+        push_lp_str(mut b, "t")
+        push_u32_le(mut b, 1u32)
+        push_lp_str(mut b, "c")
+        b.push_byte(TAG_INT)
+        b.push_byte(16u8)
+    }
+    let bad_flags_err = try {
+        let _ = decode_create_table(bad_flags.view_of())?
+        false
+    } catch {
+        DecodeError { .. } => true,
+    }
+    assert bad_flags_err
 
     let trailing = build_bytes() { mut b =>
         push_lp_str(mut b, "students")
@@ -98,6 +118,33 @@ test "decode_create_table handles valid input and rejects bad tag or trailing by
         DecodeError { .. } => true,
     }
     assert trailing_err
+}
+
+test "decode_update_where and decode_delete_where support TAG_NULL and UTF-8 Tamil text" {
+    let up_raw = build_bytes() { mut b =>
+        push_lp_str(mut b, "users")
+        push_lp_str(mut b, "note")
+        b.push_byte(TAG_NULL)
+        push_lp_str(mut b, "name")
+        b.push_byte(TAG_TEXT)
+        push_lp_str(mut b, "தமிழ்")
+    }
+    let up = decode_update_where(up_raw.view_of())?
+    assert up.table == "users"
+    assert up.filter_column == "note"
+    assert up.filter_target == blooddb.Value.Null
+    assert up.set_column == "name"
+    assert up.new_value == blooddb.Value.Text { value: "தமிழ்" }
+
+    let del_raw = build_bytes() { mut b =>
+        push_lp_str(mut b, "users")
+        push_lp_str(mut b, "note")
+        b.push_byte(TAG_NULL)
+    }
+    let del = decode_delete_where(del_raw.view_of())?
+    assert del.table == "users"
+    assert del.column == "note"
+    assert del.target == blooddb.Value.Null
 }
 
 test "decode rejects truncated length prefix and out-of-bounds string length" {
