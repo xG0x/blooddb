@@ -401,7 +401,7 @@
     }
     input::placeholder, textarea::placeholder { color: var(--text-muted); }
     input:disabled, textarea:disabled { opacity: 0.45; cursor: not-allowed; }
-    .filter-group select, .filter-group input { min-width: 84px; }
+    .filter-group select, .filter-group input:not([type="checkbox"]) { min-width: 84px; }
     .filter-val { flex: 1 1 130px; min-width: 100px; max-width: 240px; }
 
     /* Data grid */
@@ -438,6 +438,7 @@
     button:disabled:hover { background: var(--glass); border-color: var(--border); }
     .btn-danger:disabled:hover { background: rgba(249, 115, 22, 0.14); border-color: rgba(249, 115, 22, 0.45); }
     .isnull-toggle {
+      flex: 0 0 auto;
       display: inline-flex;
       align-items: center;
       gap: 5px;
@@ -450,7 +451,7 @@
       cursor: pointer;
       white-space: nowrap;
     }
-    .isnull-toggle input { width: auto; margin: 0; }
+    .isnull-toggle input { width: auto; min-width: 0; margin: 0; padding: 0; flex: 0 0 auto; }
     th.col-actions, td.col-actions { width: 1%; white-space: nowrap; min-width: 68px; max-width: none; text-align: right; }
     .grid-empty { padding: 26px 16px; text-align: center; font-size: 12.5px; color: var(--text-muted); }
 
@@ -1189,7 +1190,14 @@
     $('filter-isnull').addEventListener('change', () => {
       const isNull = $('filter-isnull').checked;
       $('filter-val').disabled = isNull;
-      if (isNull) $('filter-val').placeholder = 'IS NULL';
+      if (isNull) {
+        $('filter-val').value = '';
+        $('filter-val').placeholder = 'IS NULL';
+      } else {
+        const schema = selectedTable ? getSchemaFromBlood(selectedTable) : null;
+        const col = schema ? schema.columns.find((c) => c.name === $('filter-col').value) : null;
+        $('filter-val').placeholder = (col && col.typeTag === TAG_INT) ? 'integer' : 'text value';
+      }
     });
     $('filter-apply').addEventListener('click', () => {
       if (!selectedTable) return;
