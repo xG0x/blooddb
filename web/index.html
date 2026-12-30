@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BloodDB Playground (Blood → WASM)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: #0d1117;
+      color: #e6edf3;
+    }
+    h1 { margin: 0 0 4px; font-size: 20px; color: #4cff9e; }
+    .sub { margin: 0 0 16px; font-size: 12px; color: #8b949e; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    section {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 12px;
+    }
+    h2 { margin: 0 0 10px; font-size: 14px; color: #c9d1d9; }
+    label { display: block; font-size: 12px; color: #8b949e; margin-top: 8px; }
+    input, select, textarea, button {
+      font: inherit;
+      font-size: 12px;
+      border-radius: 4px;
+      border: 1px solid #30363d;
+      background: #0d1117;
+      color: #e6edf3;
+      padding: 6px 8px;
+    }
+    input, select, textarea { width: 100%; margin-top: 4px; }
+    textarea { resize: vertical; min-height: 44px; }
+    button {
+      margin-top: 10px;
+      background: #1f6feb;
+      border-color: #1f6feb;
+      color: #fff;
+      cursor: pointer;
+    }
+    button.secondary { background: #21262d; border-color: #30363d; margin-left: 6px; }
+    .row-inline { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+    .row-inline input { margin-top: 0; flex: 2; }
+    .row-inline select { margin-top: 0; flex: 1; }
+    .row-inline button { margin-top: 0; padding: 6px 8px; }
+    #status {
+      padding: 8px 10px;
+      border-radius: 4px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      white-space: pre-wrap;
+      background: #161b22;
+      border: 1px solid #30363d;
+    }
+    #status.ok { border-color: #2ea043; color: #7ee787; }
+    #status.err { border-color: #f85149; color: #ff7b72; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      background: #161b22;
+    }
+    th, td {
+      border: 1px solid #30363d;
+      padding: 6px 8px;
+      text-align: left;
+      white-space: pre-wrap;
+    }
+    th { background: #21262d; color: #4cff9e; }
+  </style>
+</head>
+<body>
+  <h1>BloodDB Playground</h1>
+  <p class="sub">All database logic runs in Blood compiled to WebAssembly. Table &amp; column names are case-sensitive. No SQL, no persistence.</p>
+
+  <div id="status">Loading blooddb.wasm...</div>
+
+  <div class="grid">
+    <section>
+      <h2>1. Create Table</h2>
+      <label>Table name</label>
+      <input id="ct-table" placeholder="students" />
+      <label>Columns</label>
+      <div id="ct-cols"></div>
+      <button type="button" class="secondary" id="ct-add-col">+ Add column</button>
+      <button type="button" id="ct-submit">Create table</button>
+    </section>
+
+    <section>
+      <h2>2. Insert Row</h2>
+      <label>Table name</label>
+      <input id="ins-table" placeholder="students" />
+      <label>Values (in column order)</label>
+      <div id="ins-vals"></div>
+      <button type="button" class="secondary" id="ins-add-val">+ Add value</button>
+      <button type="button" id="ins-submit">Insert row</button>
+    </section>
+
+    <section>
+      <h2>3. Select All</h2>
+      <label>Table name</label>
+      <input id="sa-table" placeholder="students" />
+      <button type="button" id="sa-submit">Select all</button>
+    </section>
+
+    <section>
+      <h2>4. Filter by Column</h2>
+      <label>Table name</label>
+      <input id="sw-table" placeholder="students" />
+      <label>Column name</label>
+      <input id="sw-col" placeholder="grade" />
+      <label>Type</label>
+      <select id="sw-type">
+        <option value="0">int</option>
+        <option value="1">text</option>
+      </select>
+      <label>Value</label>
+      <textarea id="sw-val" placeholder="95"></textarea>
+      <button type="button" id="sw-submit">Filter rows</button>
+    </section>
+  </div>
+
+  <div id="results"></div>
+
+  <script type="module">
+    const IN_CAP = 65536;
+    const OUT_CAP = 65536;
+    const ERR_OUTPUT_TOO_LARGE = -2147483647;
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+
+    const statusEl = document.getElementById('status');
+    const resultsEl = document.getElementById('results');
+
+    function setStatus(kind, msg) {
+      statusEl.className = kind;
+      statusEl.textContent = msg;
+    }
+
+    function clearEl(el) {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    }
+
+    function makeFieldRow(container, namePlaceholder, useTextarea) {
+      const row = document.createElement('div');
+      row.className = 'row-inline';
+      const valInput = document.createElement(useTextarea ? 'textarea' : 'input');
+      valInput.placeholder = namePlaceholder;
+      if (useTextarea) valInput.rows = 1;
+      const typeSelect = document.createElement('select');
+      const optInt = document.createElement('option');
+      optInt.value = '0';
+      optInt.textContent = 'int';
+      const optText = document.createElement('option');
+      optText.value = '1';
+      optText.textContent = 'text';
+      typeSelect.appendChild(optInt);
+      typeSelect.appendChild(optText);
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'secondary';
+      rm.textContent = '×';
+      rm.addEventListener('click', () => container.removeChild(row));
+      if (useTextarea) {
+        row.appendChild(typeSelect);
+        row.appendChild(valInput);
+      } else {
+        row.appendChild(valInput);
+        row.appendChild(typeSelect);
+      }
+      row.appendChild(rm);
+      container.appendChild(row);
+    }
+
+    const ctCols = document.getElementById('ct-cols');
+    const insVals = document.getElementById('ins-vals');
+    makeFieldRow(ctCols, 'id', false);
+    makeFieldRow(insVals, 'value', true);
+    document.getElementById('ct-add-col').addEventListener('click', () => makeFieldRow(ctCols, 'column', false));
+    document.getElementById('ins-add-val').addEventListener('click', () => makeFieldRow(insVals, 'value', true));
+
+    // Length-prefixed binary encoder (u32 LE length + UTF-8 bytes)
+    class Writer {
+      constructor() { this.chunks = []; this.len = 0; }
+      u8(v) { this.chunks.push(Uint8Array.of(v & 0xff)); this.len += 1; }
+      u32(v) {
+        const b = new Uint8Array(4);
+        new DataView(b.buffer).setUint32(0, v >>> 0, true);
+        this.chunks.push(b);
+        this.len += 4;
+      }
+      str(s) {
+        const b = enc.encode(s);
+        this.u32(b.length);
+        this.chunks.push(b);
+        this.len += b.length;
+      }
+      finish() {
+        const out = new Uint8Array(this.len);
+        let off = 0;
+        for (const c of this.chunks) { out.set(c, off); off += c.length; }
+        return out;
+      }
+    }
+
+    function decodeRows(bytes) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let pos = 0;
+      const u32 = () => {
+        const v = dv.getUint32(pos, true);
+        pos += 4;
+        return v;
+      };
+      const str = () => {
+        const n = u32();
+        const s = dec.decode(bytes.subarray(pos, pos + n));
+        pos += n;
+        return s;
+      };
+      const colCount = u32();
+      const cols = [];
+      for (let i = 0; i < colCount; i++) cols.push(str());
+      const rowCount = u32();
+      const rows = [];
+      for (let r = 0; r < rowCount; r++) {
+        const row = [];
+        for (let c = 0; c < colCount; c++) row.push(str());
+        rows.push(row);
+      }
+      return { cols, rows };
+    }
+
+    function renderRows(cols, rows) {
+      clearEl(resultsEl);
+      const table = document.createElement('table');
+      const thead = document.createElement('thead');
+      const trHead = document.createElement('tr');
+      for (const col of cols) {
+        const th = document.createElement('th');
+        th.textContent = col;
+        trHead.appendChild(th);
+      }
+      thead.appendChild(trHead);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        for (const cell of row) {
+          const td = document.createElement('td');
+          td.textContent = cell;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      resultsEl.appendChild(table);
+    }
+
+    const resp = await fetch('./blooddb.wasm');
+    const { instance } = await WebAssembly.instantiateStreaming(resp, { env: {} });
+    const e = instance.exports;
+    if (typeof e.__wasm_call_ctors === 'function') e.__wasm_call_ctors();
+
+    const handle = e.web_new();
+    const inPtr = e.blood_alloc(IN_CAP, 1) >>> 0;
+    const outPtr = e.blood_alloc(OUT_CAP, 1) >>> 0;
+
+    function callWasm(fn, payload) {
+      if (payload.length > IN_CAP) {
+        setStatus('err', `Input exceeds WASM buffer size (${payload.length} > ${IN_CAP} bytes).`);
+        return null;
+      }
+      new Uint8Array(e.memory.buffer, inPtr, payload.length).set(payload);
+      const code = fn(handle, inPtr, payload.length, outPtr, OUT_CAP);
+      if (code === ERR_OUTPUT_TOO_LARGE) {
+        setStatus('err', `Output exceeds WASM buffer size (${OUT_CAP} bytes).`);
+        return null;
+      }
+      if (code < 0) {
+        const errLen = -code;
+        const msg = dec.decode(new Uint8Array(e.memory.buffer, outPtr, errLen));
+        setStatus('err', msg);
+        return null;
+      }
+      return new Uint8Array(e.memory.buffer, outPtr, code).slice();
+    }
+
+    setStatus('ok', 'Ready. BloodDB WASM module loaded.');
+
+    document.getElementById('ct-submit').addEventListener('click', () => {
+      const w = new Writer();
+      w.str(document.getElementById('ct-table').value);
+      const rows = Array.from(ctCols.children);
+      w.u32(rows.length);
+      for (const r of rows) {
+        w.str(r.querySelector('input').value);
+        w.u8(Number(r.querySelector('select').value));
+      }
+      const res = callWasm(e.web_create_table, w.finish());
+      if (res !== null) setStatus('ok', dec.decode(res));
+    });
+
+    document.getElementById('ins-submit').addEventListener('click', () => {
+      const w = new Writer();
+      w.str(document.getElementById('ins-table').value);
+      const rows = Array.from(insVals.children);
+      w.u32(rows.length);
+      for (const r of rows) {
+        w.u8(Number(r.querySelector('select').value));
+        w.str(r.querySelector('textarea').value);
+      }
+      const res = callWasm(e.web_insert, w.finish());
+      if (res !== null) setStatus('ok', dec.decode(res));
+    });
+
+    document.getElementById('sa-submit').addEventListener('click', () => {
+      const w = new Writer();
+      w.str(document.getElementById('sa-table').value);
+      const res = callWasm(e.web_select_all, w.finish());
+      if (res !== null) {
+        const { cols, rows } = decodeRows(res);
+        renderRows(cols, rows);
+        setStatus('ok', `Returned ${rows.length} row(s).`);
+      }
+    });
+
+    document.getElementById('sw-submit').addEventListener('click', () => {
+      const w = new Writer();
+      w.str(document.getElementById('sw-table').value);
+      w.str(document.getElementById('sw-col').value);
+      w.u8(Number(document.getElementById('sw-type').value));
+      w.str(document.getElementById('sw-val').value);
+      const res = callWasm(e.web_select_where, w.finish());
+      if (res !== null) {
+        const { cols, rows } = decodeRows(res);
+        renderRows(cols, rows);
+        setStatus('ok', `Returned ${rows.length} matching row(s).`);
+      }
+    });
+  </script>
+</body>
+</html>

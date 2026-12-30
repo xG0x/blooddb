@@ -1,0 +1,245 @@
+namespace blooddb_web
+
+// Sentinel returned when a response does not fit in the caller's output buffer.
+pub const ERR_OUTPUT_TOO_LARGE: i32 = -2147483647i32
+
+// Type tags used in the length-prefixed wire format.
+pub const TAG_INT: u8 = 0u8
+pub const TAG_TEXT: u8 = 1u8
+
+pub struct DecodeError {
+    pub msg: str
+}
+
+pub struct Cursor {
+    pub pos: u64
+}
+
+pub struct CreateTableReq {
+    pub table: str
+    pub columns: Vec<blooddb.Column>
+}
+
+pub struct InsertReq {
+    pub table: str
+    pub values: Vec<blooddb.Value>
+}
+
+pub struct SelectAllReq {
+    pub table: str
+}
+
+pub struct SelectWhereReq {
+    pub table: str
+    pub column: str
+    pub target: blooddb.Value
+}
+
+pub fn read_u8(buf: [u8], mut c: Cursor) -> u8 fails { DecodeError } {
+    if c.pos >= buf.len() {
+        fail DecodeError { msg: "malformed request: unexpected end of input" }
+    }
+    let b = buf[c.pos]
+    c.pos += 1u64
+    b
+}
+
+pub fn read_u32_le(buf: [u8], mut c: Cursor) -> u32 fails { DecodeError } {
+    if c.pos + 4u64 > buf.len() {
+        fail DecodeError { msg: "malformed request: truncated length prefix" }
+    }
+    let b0 = buf[c.pos].to_u32()
+    let b1 = buf[c.pos + 1u64].to_u32()
+    let b2 = buf[c.pos + 2u64].to_u32()
+    let b3 = buf[c.pos + 3u64].to_u32()
+    c.pos += 4u64
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+pub fn read_str(buf: [u8], mut c: Cursor) -> str fails { DecodeError } {
+    let n = read_u32_le(buf, mut c)?.to_u64()
+    if c.pos + n > buf.len() {
+        fail DecodeError { msg: "malformed request: string length exceeds input size" }
+    }
+    let bytes: Vec<u8> = []
+    for i in 0..n {
+        bytes.push(buf[c.pos + i])
+    }
+    c.pos += n
+    let s = std.text.from_utf8(bytes) catch {
+        Malformed { .. } => fail DecodeError { msg: "malformed request: invalid UTF-8 string" }
+    }
+    s
+}
+
+pub fn ensure_end(buf: [u8], c: Cursor) fails { DecodeError } {
+    if c.pos != buf.len() {
+        fail DecodeError { msg: "malformed request: unexpected trailing bytes" }
+    }
+}
+
+pub fn read_col_type(buf: [u8], mut c: Cursor) -> blooddb.ColType fails { DecodeError } {
+    let tag = read_u8(buf, mut c)?
+    if tag == TAG_INT {
+        blooddb.ColType.Int
+    } else if tag == TAG_TEXT {
+        blooddb.ColType.Text
+    } else {
+        fail DecodeError { msg: "malformed request: unknown type tag $tag" }
+    }
+}
+
+// Strict signed 64-bit decimal integer parser:
+// Rejects empty strings, whitespace, decimals (12.5), letters (abc), and values outside i64 range.
+pub fn parse_strict_i64(s: str) -> i64 fails { DecodeError } {
+    if s.is_empty() {
+        fail DecodeError { msg: "invalid integer: empty value" }
+    }
+    let start: u64 = 0u64
+    let neg = false
+    let first = s.byte(0u64)
+    if first == '-' {
+        neg = true
+        start = 1u64
+    } else if first == '+' {
+        start = 1u64
+    }
+    if start >= s.len() {
+        fail DecodeError { msg: "invalid integer: \"$s\"" }
+    }
+    // Check that every remaining byte is an ASCII digit '0'..'9'.
+    for i in start..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' {
+            fail DecodeError { msg: "invalid integer: \"$s\"" }
+        }
+    }
+    // Accumulate magnitude in u64 to detect exact i64 overflow safely.
+    let limit: u64 = if neg { 9223372036854775808u64 } else { 9223372036854775807u64 }
+    let acc: u64 = 0u64
+    for i in start..s.len() {
+        let d = (s.byte(i) - '0').to_u64()
+        if acc > (limit - d) / 10u64 {
+            fail DecodeError { msg: "integer out of i64 range: \"$s\"" }
+        }
+        acc = acc * 10u64 + d
+    }
+    if neg {
+        if acc == 9223372036854775808u64 {
+            -9223372036854775807i64 - 1i64
+        } else {
+            0i64 - acc.to_i64()
+        }
+    } else {
+        acc.to_i64()
+    }
+}
+
+pub fn read_value(buf: [u8], mut c: Cursor) -> blooddb.Value fails { DecodeError } {
+    let t = read_col_type(buf, mut c)?
+    let raw = read_str(buf, mut c)?
+    match t {
+        blooddb.ColType.Int => {
+            let n = parse_strict_i64(raw)?
+            blooddb.Value.Int { value: n }
+        },
+        blooddb.ColType.Text => blooddb.Value.Text { value: raw },
+    }
+}
+
+pub fn decode_create_table(buf: [u8]) -> CreateTableReq fails { DecodeError } {
+    let c = Cursor { pos: 0u64 }
+    let table = read_str(buf, mut c)?
+    let count = read_u32_le(buf, mut c)?.to_u64()
+    let cols: Vec<blooddb.Column> = []
+    for _ in 0..count {
+        let name = read_str(buf, mut c)?
+        let col_type = read_col_type(buf, mut c)?
+        cols.push(blooddb.Column { name: name, col_type: col_type })
+    }
+    ensure_end(buf, c)?
+    CreateTableReq { table: table, columns: move cols }
+}
+
+pub fn decode_insert(buf: [u8]) -> InsertReq fails { DecodeError } {
+    let c = Cursor { pos: 0u64 }
+    let table = read_str(buf, mut c)?
+    let count = read_u32_le(buf, mut c)?.to_u64()
+    let vals: Vec<blooddb.Value> = []
+    for _ in 0..count {
+        let v = read_value(buf, mut c)?
+        vals.push(move v)
+    }
+    ensure_end(buf, c)?
+    InsertReq { table: table, values: move vals }
+}
+
+pub fn decode_select_all(buf: [u8]) -> SelectAllReq fails { DecodeError } {
+    let c = Cursor { pos: 0u64 }
+    let table = read_str(buf, mut c)?
+    ensure_end(buf, c)?
+    SelectAllReq { table: table }
+}
+
+pub fn decode_select_where(buf: [u8]) -> SelectWhereReq fails { DecodeError } {
+    let c = Cursor { pos: 0u64 }
+    let table = read_str(buf, mut c)?
+    let column = read_str(buf, mut c)?
+    let target = read_value(buf, mut c)?
+    ensure_end(buf, c)?
+    SelectWhereReq { table: table, column: column, target: move target }
+}
+
+// Output helpers: never silently truncate!
+pub fn push_u32_le(mut out: std.bytes.Bytes, v: u32) {
+    out.push_byte((v & 255u32).to_u8())
+    out.push_byte(((v >> 8u32) & 255u32).to_u8())
+    out.push_byte(((v >> 16u32) & 255u32).to_u8())
+    out.push_byte(((v >> 24u32) & 255u32).to_u8())
+}
+
+pub fn push_lp_str(mut out: std.bytes.Bytes, s: str) {
+    push_u32_le(mut out, s.len().to_u32())
+    out.push_str(s)
+}
+
+pub fn value_to_display(v: blooddb.Value) -> str {
+    match v {
+        blooddb.Value.Int { value } => "$value",
+        blooddb.Value.Text { value } => value.clone(),
+    }
+}
+
+pub fn encode_rows(columns: Vec<blooddb.Column>, rows: Vec<blooddb.Row>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    push_u32_le(mut b, columns.len().to_u32())
+    for col in columns {
+        push_lp_str(mut b, col.name)
+    }
+    push_u32_le(mut b, rows.len().to_u32())
+    for row in rows {
+        for v in row.values {
+            push_lp_str(mut b, value_to_display(v))
+        }
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn write_response(src: [u8], mut out: [u8], is_err: bool) -> i32 {
+    if src.len() > out.len() {
+        return ERR_OUTPUT_TOO_LARGE
+    }
+    if src.len() > 2147483646u64 {
+        return ERR_OUTPUT_TOO_LARGE
+    }
+    for i in 0..src.len() {
+        out[i] = src[i]
+    }
+    let n = src.len().to_i32()
+    if is_err { 0i32 - n } else { n }
+}
+
+pub fn write_str_response(msg: str, mut out: [u8], is_err: bool) -> i32 {
+    let bytes = std.bytes.of_str(msg)
+    write_response(bytes.view_of(), mut out, is_err)
+}

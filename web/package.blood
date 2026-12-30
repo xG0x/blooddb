@@ -1,0 +1,6 @@
+Package {
+    name: "blooddb_web"
+    version: "0.1.0"
+    deps: [Dep { name: "blooddb", source: .Path { path: ".." } }]
+    ffi: Ffi { symbols: ["web_new", "web_create_table", "web_insert", "web_select_all", "web_select_where"] }
+}

@@ -1,0 +1,224 @@
+namespace blooddb
+
+fn student_columns() -> Vec<Column> {
+    [
+        Column { name: "id", col_type: ColType.Int },
+        Column { name: "name", col_type: ColType.Text },
+        Column { name: "grade", col_type: ColType.Int },
+    ]
+}
+
+fn seeded_db() -> Database fails { Error } {
+    let db = Database.new()
+    db.create_table("students", student_columns())?
+    db.insert("students", [Value.Int { value: 1 }, Value.Text { value: "Ada" }, Value.Int { value: 95 }])?
+    db.insert("students", [Value.Int { value: 2 }, Value.Text { value: "Ben" }, Value.Int { value: 88 }])?
+    db.insert("students", [Value.Int { value: 3 }, Value.Text { value: "Cara" }, Value.Int { value: 95 }])?
+    db
+}
+
+test "create_table and select_all on empty table" {
+    let db = Database.new()
+    db.create_table("students", student_columns())?
+    assert db.table_count() == 1
+    assert db.has_table("students")
+    let rows = db.select_all("students")?
+    assert rows.is_empty()
+}
+
+test "create_table supports multiple tables" {
+    let db = Database.new()
+    db.create_table("students", student_columns())?
+    db.create_table("courses", [
+        Column { name: "code", col_type: ColType.Text },
+        Column { name: "credits", col_type: ColType.Int },
+    ])?
+    assert db.table_count() == 2
+    assert db.has_table("students")
+    assert db.has_table("courses")
+}
+
+test "insert and select_all return inserted rows in order" {
+    let db = seeded_db()?
+    let rows = db.select_all("students")?
+    assert rows.len() == 3
+    assert format_row(rows[0]) == "(1, \"Ada\", 95)"
+    assert format_row(rows[1]) == "(2, \"Ben\", 88)"
+    assert format_row(rows[2]) == "(3, \"Cara\", 95)"
+}
+
+test "select_where matches int and text values and returns empty on miss" {
+    let db = seeded_db()?
+
+    let grade_95 = db.select_where("students", "grade", Value.Int { value: 95 })?
+    assert grade_95.len() == 2
+    assert format_row(grade_95[0]) == "(1, \"Ada\", 95)"
+    assert format_row(grade_95[1]) == "(3, \"Cara\", 95)"
+
+    let ben = db.select_where("students", "name", Value.Text { value: "Ben" })?
+    assert ben.len() == 1
+    assert format_row(ben[0]) == "(2, \"Ben\", 88)"
+
+    let none = db.select_where("students", "grade", Value.Int { value: 50 })?
+    assert none.is_empty()
+}
+
+test "table and column names are case-sensitive" {
+    let db = seeded_db()?
+    let err_table: Option<Error> = try {
+        db.select_all("Students")?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err_table == .Some(Error.UnknownTable { table: "Students" })
+
+    let err_col: Option<Error> = try {
+        db.select_where("students", "Name", Value.Text { value: "Ada" })?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err_col == .Some(Error.UnknownColumn { table: "students", column: "Name" })
+}
+
+test "create_table rejects duplicate table and leaves db unchanged" {
+    let db = seeded_db()?
+    let err: Option<Error> = try {
+        db.create_table("students", [Column { name: "x", col_type: ColType.Int }])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err == .Some(Error.DuplicateTable { table: "students" })
+    assert format_error(Error.DuplicateTable { table: "students" }) == "duplicate table: students"
+    assert db.table_count() == 1
+    assert db.select_all("students")?.len() == 3
+}
+
+test "create_table rejects empty column list and leaves db unchanged" {
+    let db = Database.new()
+    let err: Option<Error> = try {
+        db.create_table("empty", [])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err == .Some(Error.EmptyColumns { table: "empty" })
+    assert format_error(Error.EmptyColumns { table: "empty" }) == "table empty must have at least one column"
+    assert db.table_count() == 0
+    assert !db.has_table("empty")
+}
+
+test "create_table rejects duplicate column names and leaves db unchanged" {
+    let db = Database.new()
+    let err: Option<Error> = try {
+        db.create_table("dup", [
+            Column { name: "id", col_type: ColType.Int },
+            Column { name: "id", col_type: ColType.Text },
+        ])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err == .Some(Error.DuplicateColumn { table: "dup", column: "id" })
+    assert format_error(Error.DuplicateColumn { table: "dup", column: "id" }) == "duplicate column id in table dup"
+    assert db.table_count() == 0
+    assert !db.has_table("dup")
+}
+
+test "unknown table fails on insert, select_all, and select_where" {
+    let db = Database.new()
+
+    let e1: Option<Error> = try {
+        db.insert("missing", [Value.Int { value: 1 }])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert e1 == .Some(Error.UnknownTable { table: "missing" })
+
+    let e2: Option<Error> = try {
+        db.select_all("missing")?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert e2 == .Some(Error.UnknownTable { table: "missing" })
+
+    let e3: Option<Error> = try {
+        db.select_where("missing", "id", Value.Int { value: 1 })?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert e3 == .Some(Error.UnknownTable { table: "missing" })
+    assert format_error(Error.UnknownTable { table: "missing" }) == "unknown table: missing"
+}
+
+test "select_where rejects unknown column" {
+    let db = seeded_db()?
+    let err: Option<Error> = try {
+        db.select_where("students", "age", Value.Int { value: 20 })?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err == .Some(Error.UnknownColumn { table: "students", column: "age" })
+    assert format_error(Error.UnknownColumn { table: "students", column: "age" }) == "unknown column age in table students"
+}
+
+test "insert rejects wrong value count and leaves table unchanged" {
+    let db = seeded_db()?
+
+    let too_few: Option<Error> = try {
+        db.insert("students", [Value.Int { value: 4 }, Value.Text { value: "Dan" }])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert too_few == .Some(Error.WrongValueCount { table: "students", expected: 3, got: 2 })
+
+    let too_many: Option<Error> = try {
+        db.insert("students", [
+            Value.Int { value: 4 },
+            Value.Text { value: "Dan" },
+            Value.Int { value: 70 },
+            Value.Int { value: 99 },
+        ])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert too_many == .Some(Error.WrongValueCount { table: "students", expected: 3, got: 4 })
+    assert db.select_all("students")?.len() == 3
+}
+
+test "insert and select_where reject wrong type and leave table unchanged" {
+    let db = seeded_db()?
+
+    let bad_insert_1: Option<Error> = try {
+        db.insert("students", [Value.Text { value: "oops" }, Value.Text { value: "Dan" }, Value.Int { value: 70 }])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert bad_insert_1 == .Some(Error.WrongType { table: "students", column: "id", expected: ColType.Int, got: ColType.Text })
+
+    let bad_insert_2: Option<Error> = try {
+        db.insert("students", [Value.Int { value: 4 }, Value.Int { value: 42 }, Value.Int { value: 70 }])?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert bad_insert_2 == .Some(Error.WrongType { table: "students", column: "name", expected: ColType.Text, got: ColType.Int })
+    assert db.select_all("students")?.len() == 3
+
+    let bad_select: Option<Error> = try {
+        db.select_where("students", "grade", Value.Text { value: "A" })?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert bad_select == .Some(Error.WrongType { table: "students", column: "grade", expected: ColType.Int, got: ColType.Text })
+}

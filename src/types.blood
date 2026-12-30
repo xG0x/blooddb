@@ -1,0 +1,76 @@
+namespace blooddb
+
+@derive(Copy, Eq)
+pub enum ColType {
+    Int,
+    Text,
+}
+
+@derive(Eq)
+pub struct Column {
+    pub name: str
+    pub col_type: ColType
+}
+
+@derive(Eq)
+pub enum Value {
+    Int { value: i64 },
+    Text { value: str },
+}
+
+@derive(Eq)
+pub struct Row {
+    pub values: Vec<Value>
+}
+
+@derive(Eq)
+pub enum Error {
+    DuplicateTable { table: str },
+    UnknownTable { table: str },
+    EmptyColumns { table: str },
+    DuplicateColumn { table: str, column: str },
+    UnknownColumn { table: str, column: str },
+    WrongValueCount { table: str, expected: u64, got: u64 },
+    WrongType { table: str, column: str, expected: ColType, got: ColType },
+}
+
+pub fn col_type_of(v: Value) -> ColType {
+    match v {
+        Value.Int { .. } => ColType.Int,
+        Value.Text { .. } => ColType.Text,
+    }
+}
+
+pub fn format_col_type(t: ColType) -> str {
+    match t {
+        ColType.Int => "int",
+        ColType.Text => "text",
+    }
+}
+
+pub fn format_value(v: Value) -> str {
+    match v {
+        Value.Int { value } => "$value",
+        Value.Text { value } => "\"$value\"",
+    }
+}
+
+pub fn format_row(row: Row) -> str {
+    let parts: Vec<str> = []
+    for v in row.values {
+        parts.push(format_value(v))
+    }
+    "(${std.text.join(parts, ", ")})"
+}
+
+pub fn format_error(err: Error) -> str {
+    match err {
+        Error.DuplicateTable { table } => "duplicate table: $table",
+        Error.UnknownTable { table } => "unknown table: $table",
+        Error.EmptyColumns { table } => "table $table must have at least one column",
+        Error.DuplicateColumn { table, column } => "duplicate column $column in table $table",
+        Error.UnknownColumn { table, column } => "unknown column $column in table $table",
+        Error.WrongValueCount { table, expected, got } => "wrong value count for table $table: expected $expected, got $got",
+        Error.WrongType { table, column, expected, got } => "wrong type for column $column in table $table: expected ${format_col_type(expected)}, got ${format_col_type(got)}",
+    }
+}

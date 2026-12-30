@@ -1,0 +1,41 @@
+namespace blooddb
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let code: u8 = try {
+            let db = Database.new()
+            db.create_table("students", [
+                Column { name: "id", col_type: ColType.Int },
+                Column { name: "name", col_type: ColType.Text },
+                Column { name: "grade", col_type: ColType.Int },
+            ])?
+
+            db.insert("students", [Value.Int { value: 1 }, Value.Text { value: "Ada" }, Value.Int { value: 95 }])?
+            db.insert("students", [Value.Int { value: 2 }, Value.Text { value: "Ben" }, Value.Int { value: 88 }])?
+            db.insert("students", [Value.Int { value: 3 }, Value.Text { value: "Cara" }, Value.Int { value: 95 }])?
+
+            let all_rows = db.select_all("students")?
+            std.sys.Stdio.write_out("All students (${all_rows.len()}):\n")?
+            for row in all_rows {
+                std.sys.Stdio.write_out("  ${format_row(row)}\n")?
+            }
+
+            let top = db.select_where("students", "grade", Value.Int { value: 95 })?
+            std.sys.Stdio.write_out("Students with grade = 95 (${top.len()}):\n")?
+            for row in top {
+                std.sys.Stdio.write_out("  ${format_row(row)}\n")?
+            }
+            0
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("I/O error")
+                1
+            },
+            err => {
+                std.sys.Stdio.eprintln("BloodDB error: ${format_error(err)}")
+                1
+            },
+        }
+        code
+    }
+}

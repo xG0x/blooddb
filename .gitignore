@@ -1,0 +1,8 @@
+target/
+build/
+*.exe
+*.o
+*.obj
+*.pdb
+*.ilk
+.blood-store/

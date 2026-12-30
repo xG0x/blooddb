@@ -1,0 +1,130 @@
+namespace blooddb_web
+
+fn build_bytes(build: (mut std.bytes.Bytes) -> ()) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    build(mut b)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "parse_strict_i64 accepts valid integers and boundaries" {
+    assert parse_strict_i64("0")? == 0i64
+    assert parse_strict_i64("42")? == 42i64
+    assert parse_strict_i64("+7")? == 7i64
+    assert parse_strict_i64("-123")? == -123i64
+    assert parse_strict_i64("9223372036854775807")? == 9223372036854775807i64
+    assert parse_strict_i64("-9223372036854775808")? == -9223372036854775807i64 - 1i64
+}
+
+test "parse_strict_i64 rejects abc, 12.5, empty, whitespace, and out-of-range" {
+    let bad: Vec<str> = [
+        "",
+        "abc",
+        "12.5",
+        " 42",
+        "42 ",
+        "-",
+        "+",
+        "12a",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "99999999999999999999",
+    ]
+    for s in bad {
+        let failed = try {
+            let _ = parse_strict_i64(s)?
+            false
+        } catch {
+            DecodeError { .. } => true,
+        }
+        assert failed
+    }
+}
+
+test "length-prefixed codec preserves newlines and tabs in text values" {
+    let raw = build_bytes() { mut b =>
+        push_lp_str(mut b, "notes\tline")
+        push_u32_le(mut b, 2u32)
+        b.push_byte(TAG_INT)
+        push_lp_str(mut b, "1")
+        b.push_byte(TAG_TEXT)
+        push_lp_str(mut b, "hello\nworld\t\"ok\"")
+    }
+    let req = decode_insert(raw.view_of())?
+    assert req.table == "notes\tline"
+    assert req.values.len() == 2
+    assert req.values[0] == blooddb.Value.Int { value: 1i64 }
+    assert req.values[1] == blooddb.Value.Text { value: "hello\nworld\t\"ok\"" }
+}
+
+test "decode_create_table handles valid input and rejects bad tag or trailing bytes" {
+    let good = build_bytes() { mut b =>
+        push_lp_str(mut b, "students")
+        push_u32_le(mut b, 2u32)
+        push_lp_str(mut b, "id")
+        b.push_byte(TAG_INT)
+        push_lp_str(mut b, "name")
+        b.push_byte(TAG_TEXT)
+    }
+    let req = decode_create_table(good.view_of())?
+    assert req.table == "students"
+    assert req.columns.len() == 2
+    assert req.columns[0].name == "id"
+    assert req.columns[0].col_type == blooddb.ColType.Int
+    assert req.columns[1].name == "name"
+    assert req.columns[1].col_type == blooddb.ColType.Text
+
+    let bad_tag = build_bytes() { mut b =>
+        push_lp_str(mut b, "t")
+        push_u32_le(mut b, 1u32)
+        push_lp_str(mut b, "c")
+        b.push_byte(9u8)
+    }
+    let bad_tag_err = try {
+        let _ = decode_create_table(bad_tag.view_of())?
+        false
+    } catch {
+        DecodeError { .. } => true,
+    }
+    assert bad_tag_err
+
+    let trailing = build_bytes() { mut b =>
+        push_lp_str(mut b, "students")
+        b.push_byte(0u8)
+    }
+    let trailing_err = try {
+        let _ = decode_select_all(trailing.view_of())?
+        false
+    } catch {
+        DecodeError { .. } => true,
+    }
+    assert trailing_err
+}
+
+test "decode rejects truncated length prefix and out-of-bounds string length" {
+    let short_len: Vec<u8> = [1u8, 0u8]
+    let e1 = try {
+        let _ = decode_select_all(short_len.view_of())?
+        false
+    } catch {
+        DecodeError { .. } => true,
+    }
+    assert e1
+
+    let huge_len = build_bytes() { mut b =>
+        push_u32_le(mut b, 50u32)
+        b.push_str("hi")
+    }
+    let e2 = try {
+        let _ = decode_select_all(huge_len.view_of())?
+        false
+    } catch {
+        DecodeError { .. } => true,
+    }
+    assert e2
+}
+
+test "write_response refuses overflow instead of truncating" {
+    let out: Vec<u8> = [0u8, 0u8, 0u8]
+    let code = write_str_response("too long", mut out.items.slice_mut(0u64, 3u64), false)
+    assert code == ERR_OUTPUT_TOO_LARGE
+}

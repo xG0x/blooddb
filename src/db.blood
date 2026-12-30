@@ -1,0 +1,129 @@
+namespace blooddb
+
+pub struct Table {
+    pub name: str
+    pub columns: Vec<Column>
+    pub rows: Vec<Row>
+}
+
+pub struct Database {
+    priv tables: Map<str, Table>
+}
+
+pub fn Database.new() -> Database {
+    Database { tables: Map.new() }
+}
+
+pub fn Database.table_count(db: Database) -> u64 {
+    db.tables.len()
+}
+
+pub fn Database.has_table(db: Database, name: str) -> bool {
+    db.tables.contains_str(name)
+}
+
+pub fn Database.table_columns(db: Database, name: str) -> Vec<Column> fails { Error } {
+    let .Some(table) = db.tables.get_view_str(name) else {
+        fail Error.UnknownTable { table: name.clone() }
+    }
+    [col.clone() for col in table.columns]
+}
+
+pub fn Database.create_table(mut db: Database, name: str, move columns: Vec<Column>) fails { Error } {
+    if db.tables.contains_str(name) {
+        fail Error.DuplicateTable { table: name.clone() }
+    }
+    if columns.is_empty() {
+        fail Error.EmptyColumns { table: name.clone() }
+    }
+    let seen: Set<str> = Set.new()
+    for col in columns {
+        if seen.contains(col.name) {
+            fail Error.DuplicateColumn { table: name.clone(), column: col.name.clone() }
+        }
+        seen.insert(col.name.clone())
+    }
+    let table = Table {
+        name: name.clone(),
+        columns: move columns,
+        rows: [],
+    }
+    db.tables.insert(name.clone(), move table)
+}
+
+pub fn Database.insert(mut db: Database, table_name: str, move values: Vec<Value>) fails { Error } {
+    let .Some(table) = db.tables.get_view_str(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    if values.len() != table.columns.len() {
+        fail Error.WrongValueCount {
+            table: table_name.clone(),
+            expected: table.columns.len(),
+            got: values.len(),
+        }
+    }
+    for i in 0..table.columns.len() {
+        let col = table.columns[i]
+        let got_type = col_type_of(values[i])
+        if got_type != col.col_type {
+            fail Error.WrongType {
+                table: table_name.clone(),
+                column: col.name.clone(),
+                expected: col.col_type,
+                got: got_type,
+            }
+        }
+    }
+    let .Some(table_owned) = db.tables.remove(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    table_owned.rows.push(Row { values: move values })
+    db.tables.insert(table_name.clone(), move table_owned)
+}
+
+pub fn Database.select_all(db: Database, table_name: str) -> Vec<Row> fails { Error } {
+    let .Some(table) = db.tables.get_view_str(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    [row.clone() for row in table.rows]
+}
+
+pub fn Database.select_where(
+    db: Database,
+    table_name: str,
+    column_name: str,
+    target: Value,
+) -> Vec<Row> fails { Error } {
+    let .Some(table) = db.tables.get_view_str(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    let col_idx: Option<u64> = .None
+    for i in 0..table.columns.len() {
+        if table.columns[i].name == column_name {
+            col_idx = .Some(i)
+        }
+    }
+    let .Some(idx) = col_idx else {
+        fail Error.UnknownColumn {
+            table: table_name.clone(),
+            column: column_name.clone(),
+        }
+    }
+    let expected = table.columns[idx].col_type
+    let got = col_type_of(target)
+    if got != expected {
+        fail Error.WrongType {
+            table: table_name.clone(),
+            column: column_name.clone(),
+            expected: expected,
+            got: got,
+        }
+    }
+    let out: Vec<Row> = []
+    for row in table.rows {
+        if row.values[idx] == target {
+            out.push(row.clone())
+        }
+    }
+    out
+}

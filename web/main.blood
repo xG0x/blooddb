@@ -1,0 +1,84 @@
+namespace blooddb_web
+
+@export("web_new")
+pub fn web_new() -> u64 {
+    match std.hot.try_box_new(blooddb.Database.new()) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("web_create_table")
+pub fn web_create_table(handle: u64, req: [u8], mut out: [u8]) -> i32 {
+    let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
+        return write_str_response("invalid database handle", mut out, true)
+    }
+    let code = try {
+        let parsed = decode_create_table(req)?
+        let col_count = parsed.columns.len()
+        let table_name = parsed.table.clone()
+        db.create_table(parsed.table, move parsed.columns)?
+        write_str_response("Created table \"$table_name\" with $col_count column(s).", mut out, false)
+    } catch {
+        DecodeError { msg } => write_str_response(msg, mut out, true),
+        err => write_str_response(blooddb.format_error(err), mut out, true),
+    }
+    let _ = std.hot.try_box_put(handle, move db)
+    code
+}
+
+@export("web_insert")
+pub fn web_insert(handle: u64, req: [u8], mut out: [u8]) -> i32 {
+    let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
+        return write_str_response("invalid database handle", mut out, true)
+    }
+    let code = try {
+        let parsed = decode_insert(req)?
+        let table_name = parsed.table.clone()
+        db.insert(parsed.table, move parsed.values)?
+        write_str_response("Inserted 1 row into \"$table_name\".", mut out, false)
+    } catch {
+        DecodeError { msg } => write_str_response(msg, mut out, true),
+        err => write_str_response(blooddb.format_error(err), mut out, true),
+    }
+    let _ = std.hot.try_box_put(handle, move db)
+    code
+}
+
+@export("web_select_all")
+pub fn web_select_all(handle: u64, req: [u8], mut out: [u8]) -> i32 {
+    let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
+        return write_str_response("invalid database handle", mut out, true)
+    }
+    let code = try {
+        let parsed = decode_select_all(req)?
+        let rows = db.select_all(parsed.table)?
+        let cols = db.table_columns(parsed.table)?
+        let bytes = encode_rows(cols, rows)
+        write_response(bytes.view_of(), mut out, false)
+    } catch {
+        DecodeError { msg } => write_str_response(msg, mut out, true),
+        err => write_str_response(blooddb.format_error(err), mut out, true),
+    }
+    let _ = std.hot.try_box_put(handle, move db)
+    code
+}
+
+@export("web_select_where")
+pub fn web_select_where(handle: u64, req: [u8], mut out: [u8]) -> i32 {
+    let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
+        return write_str_response("invalid database handle", mut out, true)
+    }
+    let code = try {
+        let parsed = decode_select_where(req)?
+        let rows = db.select_where(parsed.table, parsed.column, parsed.target)?
+        let cols = db.table_columns(parsed.table)?
+        let bytes = encode_rows(cols, rows)
+        write_response(bytes.view_of(), mut out, false)
+    } catch {
+        DecodeError { msg } => write_str_response(msg, mut out, true),
+        err => write_str_response(blooddb.format_error(err), mut out, true),
+    }
+    let _ = std.hot.try_box_put(handle, move db)
+    code
+}
