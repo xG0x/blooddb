@@ -57,6 +57,12 @@ pub struct DeleteWhereReq {
     pub target: blooddb.Value
 }
 
+pub struct UpdateByPkReq {
+    pub table: str
+    pub pk_value: blooddb.Value
+    pub values: Vec<blooddb.Value>
+}
+
 pub fn read_u8(buf: [u8], mut c: Cursor) -> u8 fails { DecodeError } {
     if c.pos >= buf.len() {
         fail DecodeError { msg: "malformed request: unexpected end of input" }
@@ -253,6 +259,61 @@ pub fn decode_delete_where(buf: [u8]) -> DeleteWhereReq fails { DecodeError } {
     let target = read_value(buf, mut c)?
     ensure_end(buf, c)?
     DeleteWhereReq { table: table, column: column, target: move target }
+}
+
+pub fn decode_update_by_pk(buf: [u8]) -> UpdateByPkReq fails { DecodeError } {
+    let c = Cursor { pos: 0u64 }
+    let table = read_str(buf, mut c)?
+    let pk_value = read_value(buf, mut c)?
+    let count = read_u32_le(buf, mut c)?.to_u64()
+    let vals: Vec<blooddb.Value> = []
+    for _ in 0..count {
+        let v = read_value(buf, mut c)?
+        vals.push(move v)
+    }
+    ensure_end(buf, c)?
+    UpdateByPkReq { table: table, pk_value: move pk_value, values: move vals }
+}
+
+pub fn constraint_flags_byte(c: blooddb.ColumnConstraints) -> u8 {
+    let f: u8 = 0u8
+    if c.primary_key { f = f | FLAG_PK }
+    if c.unique { f = f | FLAG_UNIQUE }
+    if c.not_null { f = f | FLAG_NOT_NULL }
+    f
+}
+
+pub fn encode_tables_overview(names: Vec<str>, counts: Vec<u64>, total_rows: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    push_u32_le(mut b, names.len().to_u32())
+    for i in 0..names.len() {
+        push_lp_str(mut b, names[i])
+        push_u32_le(mut b, counts[i].to_u32())
+    }
+    push_u32_le(mut b, total_rows.to_u32())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn encode_table_schema(
+    table_name: str,
+    columns: Vec<blooddb.Column>,
+    constraints: Vec<blooddb.ColumnConstraints>,
+    row_count: u64,
+) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    push_lp_str(mut b, table_name)
+    push_u32_le(mut b, row_count.to_u32())
+    push_u32_le(mut b, columns.len().to_u32())
+    for i in 0..columns.len() {
+        push_lp_str(mut b, columns[i].name)
+        let tag = match columns[i].col_type {
+            blooddb.ColType.Int => TAG_INT,
+            blooddb.ColType.Text => TAG_TEXT,
+        }
+        b.push_byte(tag)
+        b.push_byte(constraint_flags_byte(constraints[i]))
+    }
+    std.bytes.Bytes.into_vec(move b)
 }
 
 // Output helpers: never silently truncate!

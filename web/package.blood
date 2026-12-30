@@ -5,11 +5,14 @@ Package {
     ffi: Ffi {
         symbols: [
             "web_new",
+            "web_list_tables",
+            "web_get_schema",
             "web_create_table",
             "web_insert",
             "web_select_all",
             "web_select_where",
             "web_update_where",
+            "web_update_by_pk",
             "web_delete_where",
         ]
     }

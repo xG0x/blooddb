@@ -30,6 +30,24 @@ pub fn Database.table_columns(db: Database, name: str) -> Vec<Column> fails { Er
     [col.clone() for col in table.columns]
 }
 
+pub fn Database.table_constraints(db: Database, name: str) -> Vec<ColumnConstraints> fails { Error } {
+    let .Some(table) = db.tables.get_view_str(name) else {
+        fail Error.UnknownTable { table: name.clone() }
+    }
+    [c for c in table.constraints]
+}
+
+pub fn Database.table_row_count(db: Database, name: str) -> u64 fails { Error } {
+    let .Some(table) = db.tables.get_view_str(name) else {
+        fail Error.UnknownTable { table: name.clone() }
+    }
+    table.rows.len()
+}
+
+pub fn Database.list_tables(db: Database) -> Vec<str> {
+    db.tables.keys()
+}
+
 fn find_column_index(table: view Table, column_name: str) -> u64 fails { Error } {
     for i in 0..table.columns.len() {
         if table.columns[i].name == column_name {
@@ -300,6 +318,65 @@ pub fn Database.update_where(
             updated += 1u64
         }
         candidate.push(move next_row)
+    }
+    if updated == 0u64 {
+        return 0u64
+    }
+    validate_all_rows_constraints(table_name, table.columns, table.constraints, candidate)?
+
+    let .Some(table_owned) = db.tables.remove(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    table_owned.rows = move candidate
+    db.tables.insert(table_name.clone(), move table_owned)
+    updated
+}
+
+pub fn Database.update_by_pk(
+    mut db: Database,
+    table_name: str,
+    pk_value: Value,
+    move new_values: Vec<Value>,
+) -> u64 fails { Error } {
+    let .Some(table) = db.tables.get_view_str(table_name) else {
+        fail Error.UnknownTable { table: table_name.clone() }
+    }
+    let pk_idx: Option<u64> = .None
+    for i in 0..table.constraints.len() {
+        if table.constraints[i].primary_key {
+            pk_idx = .Some(i)
+        }
+    }
+    let .Some(pidx) = pk_idx else {
+        fail Error.NoPrimaryKey { table: table_name.clone() }
+    }
+    check_value_type(table_name, table.columns[pidx], pk_value)?
+    if pk_value == Value.Null {
+        fail Error.NullViolation {
+            table: table_name.clone(),
+            column: table.columns[pidx].name.clone(),
+        }
+    }
+    if new_values.len() != table.columns.len() {
+        fail Error.WrongValueCount {
+            table: table_name.clone(),
+            expected: table.columns.len(),
+            got: new_values.len(),
+        }
+    }
+    for i in 0..table.columns.len() {
+        check_value_type(table_name, table.columns[i], new_values[i])?
+    }
+
+    let candidate: Vec<Row> = []
+    let updated: u64 = 0u64
+    for row in table.rows {
+        if row.values[pidx] == pk_value {
+            candidate.push(Row { values: new_values.clone() })
+            updated += 1u64
+        } else {
+            candidate.push(row.clone())
+        }
     }
     if updated == 0u64 {
         return 0u64

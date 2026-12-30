@@ -267,3 +267,78 @@ test "update_where and delete_where reject errors without changing data" {
 
     assert db.select_all("users")? == before
 }
+
+test "update_by_pk edits multiple columns atomically and rejects tables without a PK" {
+    let db = constrained_users_db()?
+    let before = db.select_all("users")?
+
+    // Atomic multi-column edit that violates UNIQUE on email must change NONE of the columns.
+    let err_uq: Option<Error> = try {
+        let _ = db.update_by_pk(
+            "users",
+            Value.Int { value: 2 },
+            [
+                Value.Int { value: 2 },
+                Value.Text { value: "ada@example.com" },
+                Value.Text { value: "ShouldNotApply" },
+                Value.Text { value: "ShouldNotApply" },
+                Value.Int { value: 99 },
+            ],
+        )?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert err_uq == .Some(Error.UniqueViolation {
+        table: "users",
+        column: "email",
+        value: Value.Text { value: "ada@example.com" },
+    })
+    assert db.select_all("users")? == before
+
+    // Valid multi-column atomic edit changes only the targeted PK row.
+    let count = db.update_by_pk(
+        "users",
+        Value.Int { value: 2 },
+        [
+            Value.Int { value: 2 },
+            Value.Text { value: "ben.new@example.com" },
+            Value.Text { value: "Ben Updated" },
+            Value.Text { value: "edited" },
+            Value.Int { value: 30 },
+        ],
+    )?
+    assert count == 1
+    let row2 = db.select_where("users", "id", Value.Int { value: 2 })?
+    assert row2[0].values[1] == Value.Text { value: "ben.new@example.com" }
+    assert row2[0].values[2] == Value.Text { value: "Ben Updated" }
+    assert row2[0].values[3] == Value.Text { value: "edited" }
+    assert row2[0].values[4] == Value.Int { value: 30 }
+    // Row 1 and Row 3 are untouched.
+    assert db.select_where("users", "id", Value.Int { value: 1 })?[0] == before[0]
+    assert db.select_where("users", "id", Value.Int { value: 3 })?[0] == before[2]
+
+    // Non-existent PK returns 0 and changes nothing.
+    let miss = db.update_by_pk(
+        "users",
+        Value.Int { value: 999 },
+        [
+            Value.Int { value: 999 },
+            Value.Text { value: "ghost@example.com" },
+            Value.Text { value: "Ghost" },
+            Value.Null,
+            Value.Int { value: 1 },
+        ],
+    )?
+    assert miss == 0
+
+    // Table without a primary key refuses update_by_pk.
+    db.create_table("logs", [Column { name: "msg", col_type: ColType.Text }])?
+    let no_pk: Option<Error> = try {
+        let _ = db.update_by_pk("logs", Value.Text { value: "a" }, [Value.Text { value: "b" }])?
+        Option<Error>.None
+    } catch {
+        e => .Some(e),
+    }
+    assert no_pk == .Some(Error.NoPrimaryKey { table: "logs" })
+}

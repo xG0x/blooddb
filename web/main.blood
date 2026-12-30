@@ -8,6 +8,49 @@ pub fn web_new() -> u64 {
     }
 }
 
+@export("web_list_tables")
+pub fn web_list_tables(handle: u64, mut out: [u8]) -> i32 {
+    let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
+        return write_str_response("invalid database handle", mut out, true)
+    }
+    let code = try {
+        let names = db.list_tables()
+        let counts: Vec<u64> = []
+        let total: u64 = 0u64
+        for name in names {
+            let n = db.table_row_count(name)?
+            counts.push(n)
+            total += n
+        }
+        let bytes = encode_tables_overview(names, counts, total)
+        write_response(bytes.view_of(), mut out, false)
+    } catch {
+        err => write_str_response(blooddb.format_error(err), mut out, true),
+    }
+    let _ = std.hot.try_box_put(handle, move db)
+    code
+}
+
+@export("web_get_schema")
+pub fn web_get_schema(handle: u64, req: [u8], mut out: [u8]) -> i32 {
+    let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
+        return write_str_response("invalid database handle", mut out, true)
+    }
+    let code = try {
+        let parsed = decode_select_all(req)?
+        let cols = db.table_columns(parsed.table)?
+        let cons = db.table_constraints(parsed.table)?
+        let count = db.table_row_count(parsed.table)?
+        let bytes = encode_table_schema(parsed.table, cols, cons, count)
+        write_response(bytes.view_of(), mut out, false)
+    } catch {
+        DecodeError { msg } => write_str_response(msg, mut out, true),
+        err => write_str_response(blooddb.format_error(err), mut out, true),
+    }
+    let _ = std.hot.try_box_put(handle, move db)
+    code
+}
+
 @export("web_create_table")
 pub fn web_create_table(handle: u64, req: [u8], mut out: [u8]) -> i32 {
     let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
@@ -117,6 +160,24 @@ pub fn web_delete_where(handle: u64, req: [u8], mut out: [u8]) -> i32 {
         let table_name = parsed.table.clone()
         let count = db.delete_where(parsed.table, parsed.column, parsed.target)?
         write_str_response("Deleted $count row(s) from \"$table_name\".", mut out, false)
+    } catch {
+        DecodeError { msg } => write_str_response(msg, mut out, true),
+        err => write_str_response(blooddb.format_error(err), mut out, true),
+    }
+    let _ = std.hot.try_box_put(handle, move db)
+    code
+}
+
+@export("web_update_by_pk")
+pub fn web_update_by_pk(handle: u64, req: [u8], mut out: [u8]) -> i32 {
+    let .Some(db) = std.hot.try_box_take<blooddb.Database>(handle) else {
+        return write_str_response("invalid database handle", mut out, true)
+    }
+    let code = try {
+        let parsed = decode_update_by_pk(req)?
+        let table_name = parsed.table.clone()
+        let count = db.update_by_pk(parsed.table, parsed.pk_value, move parsed.values)?
+        write_str_response("Updated $count row in \"$table_name\".", mut out, false)
     } catch {
         DecodeError { msg } => write_str_response(msg, mut out, true),
         err => write_str_response(blooddb.format_error(err), mut out, true),

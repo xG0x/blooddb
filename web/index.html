@@ -3,320 +3,780 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BloodDB Playground (Blood → WASM)</title>
+  <title>BloodDB — Pure Blood WASM Database</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
+    :root {
+      --bg: #08080a;
+      --glass: rgba(18, 16, 20, 0.72);
+      --glass-elevated: rgba(26, 22, 28, 0.90);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --border-active: rgba(196, 30, 58, 0.55);
+      --accent: #c41e3a;
+      --accent-hover: #df2947;
+      --accent-soft: rgba(196, 30, 58, 0.16);
+      --glow: 0 0 22px rgba(196, 30, 58, 0.34);
+      --text: #f3f1f2;
+      --text-2: #a69ea2;
+      --text-muted: #948b90;
+      --ok: #34d399;
+      --ok-bg: rgba(52, 211, 153, 0.12);
+      --ok-border: rgba(52, 211, 153, 0.38);
+      --err: #fbbf24;
+      --err-accent: #f97316;
+      --err-bg: #23170d;
+      --err-border: rgba(249, 115, 22, 0.58);
+      --pk: #e5a93c;
+      --uq: #60a5fa;
+      --nn: #c084fc;
+      --font-head: "Space Grotesk", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --t-fast: 150ms;
+      --t-mid: 220ms;
+    }
+
     * { box-sizing: border-box; }
-    body {
+    [hidden] { display: none !important; }
+    html, body {
       margin: 0;
-      padding: 20px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      background: #0d1117;
-      color: #e6edf3;
+      min-height: 100%;
+      background:
+        radial-gradient(900px 520px at 14% -8%, rgba(196, 30, 58, 0.18), transparent 62%),
+        radial-gradient(700px 440px at 92% 108%, rgba(120, 16, 36, 0.14), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--font-mono);
+      overflow-x: hidden;
     }
-    h1 { margin: 0 0 4px; font-size: 20px; color: #4cff9e; }
-    .sub { margin: 0 0 16px; font-size: 12px; color: #8b949e; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+
+    /* Boot overlay */
+    #boot {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      transition: opacity 280ms var(--ease), visibility 280ms var(--ease);
+    }
+    #boot.done { opacity: 0; visibility: hidden; pointer-events: none; }
+    .boot-ring {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.08);
+      border-top-color: var(--accent);
+      box-shadow: var(--glow);
+      animation: spin 800ms linear infinite;
+    }
+    .boot-title {
+      font-family: var(--font-head);
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .boot-sub { font-size: 12px; color: var(--text-muted); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Shell */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       gap: 12px;
-      margin-bottom: 16px;
+      padding: 0 18px;
+      background: rgba(10, 9, 12, 0.78);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
     }
-    section {
-      background: #161b22;
-      border: 1px solid #30363d;
-      border-radius: 6px;
-      padding: 12px;
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
     }
-    h2 { margin: 0 0 10px; font-size: 14px; color: #c9d1d9; }
-    label { display: block; font-size: 12px; color: #8b949e; margin-top: 8px; }
-    input, select, textarea, button {
-      font: inherit;
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(145deg, #df2947, #7f1224);
+      box-shadow: 0 0 16px rgba(196, 30, 58, 0.35);
+      flex: 0 0 auto;
+    }
+    .brand-name {
+      font-family: var(--font-head);
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .brand-desc {
       font-size: 12px;
-      border-radius: 4px;
-      border: 1px solid #30363d;
-      background: #0d1117;
-      color: #e6edf3;
-      padding: 6px 8px;
+      color: var(--text-muted);
+      border-left: 1px solid var(--border-strong);
+      padding-left: 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    input[type="text"], input:not([type]), select, textarea { width: 100%; margin-top: 4px; }
-    input[type="checkbox"] { width: auto; margin: 0 2px 0 0; }
-    textarea { resize: vertical; min-height: 40px; }
-    button {
-      margin-top: 10px;
-      background: #1f6feb;
-      border-color: #1f6feb;
-      color: #fff;
+    .top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+    .icon-btn, .gh-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      color: var(--text-2);
+      text-decoration: none;
+      font-size: 12px;
       cursor: pointer;
+      transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
     }
-    button.secondary { background: #21262d; border-color: #30363d; margin-left: 6px; }
-    button.danger { background: #da3633; border-color: #f85149; }
-    .row-inline { display: flex; gap: 6px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
-    .row-inline input:not([type="checkbox"]) { margin-top: 0; flex: 2; min-width: 90px; }
-    .row-inline textarea { margin-top: 0; flex: 2; min-width: 90px; }
-    .row-inline select { margin-top: 0; flex: 1; min-width: 68px; }
-    .row-inline button { margin-top: 0; padding: 6px 8px; }
-    .flag { display: inline-flex; align-items: center; font-size: 11px; color: #c9d1d9; margin: 0; }
-    #status {
-      padding: 8px 10px;
-      border-radius: 4px;
-      margin-bottom: 12px;
+    .icon-btn:hover, .gh-link:hover { border-color: var(--border-strong); color: var(--text); }
+    .menu-toggle { display: none; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      min-height: calc(100vh - 60px);
+    }
+
+    /* Sidebar */
+    .sidebar {
+      border-right: 1px solid var(--border);
+      background: rgba(12, 11, 14, 0.62);
+      backdrop-filter: blur(12px);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .side-label {
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      padding: 0 8px;
+    }
+    .table-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1;
+      overflow-y: auto;
+    }
+    .table-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-2);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      cursor: pointer;
+      text-align: left;
+      transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+    }
+    .table-item:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+    .table-item.active {
+      background: var(--accent-soft);
+      border-color: var(--border-active);
+      color: var(--text);
+      box-shadow: var(--glow);
+    }
+    .table-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .table-count {
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      flex: 0 0 auto;
+    }
+    .table-item.active .table-count { color: var(--text); background: rgba(196, 30, 58, 0.35); }
+    .sidebar-empty {
+      padding: 10px 8px;
       font-size: 12px;
-      white-space: pre-wrap;
-      background: #161b22;
-      border: 1px solid #30363d;
+      color: var(--text-muted);
     }
-    #status.ok { border-color: #2ea043; color: #7ee787; }
-    #status.err { border-color: #f85149; color: #ff7b72; }
+
+    /* Buttons */
+    button, .btn {
+      font-family: var(--font-head);
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      color: var(--text);
+      padding: 8px 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+    }
+    button:hover { border-color: var(--border-strong); background: rgba(34, 30, 38, 0.85); }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible {
+      outline: 2px solid var(--border-active);
+      outline-offset: 2px;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      box-shadow: var(--glow);
+    }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-danger {
+      background: rgba(249, 115, 22, 0.14);
+      border-color: rgba(249, 115, 22, 0.45);
+      color: var(--err);
+    }
+    .btn-danger:hover { background: rgba(249, 115, 22, 0.24); border-color: var(--err-accent); }
+    .btn-danger.armed {
+      background: #9a3412;
+      border-color: var(--err);
+      color: #fff7ed;
+    }
+    .btn-sm { padding: 5px 9px; font-size: 12px; border-radius: 7px; }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--text-2); }
+
+    /* Main */
+    main {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+    .glass {
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      max-width: 520px;
+    }
+    .stat-card { padding: 14px 16px; }
+    .stat-label {
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .stat-value {
+      font-family: var(--font-head);
+      font-size: 28px;
+      font-weight: 700;
+      margin-top: 4px;
+      color: var(--text);
+    }
+
+    /* Empty state */
+    .empty-state {
+      padding: 44px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .empty-state h2 {
+      margin: 0;
+      font-family: var(--font-head);
+      font-size: 22px;
+      font-weight: 600;
+    }
+    .empty-state p {
+      margin: 0;
+      max-width: 440px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text-2);
+    }
+    .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 6px; }
+
+    /* Table workspace */
+    .table-header {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .table-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .table-title {
+      margin: 0;
+      font-family: var(--font-head);
+      font-size: 20px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      word-break: break-word;
+    }
+    .table-meta { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); font-weight: 400; }
+    .schema-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+    .schema-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      font-size: 12px;
+    }
+    .schema-type { color: var(--text-muted); font-size: 11px; }
+    .badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+    }
+    .badge-pk { color: var(--pk); background: rgba(229, 169, 60, 0.14); border: 1px solid rgba(229, 169, 60, 0.35); }
+    .badge-uq { color: var(--uq); background: rgba(96, 165, 250, 0.14); border: 1px solid rgba(96, 165, 250, 0.35); }
+    .badge-nn { color: var(--nn); background: rgba(192, 132, 252, 0.14); border: 1px solid rgba(192, 132, 252, 0.35); }
+
+    /* Toolbar */
+    .toolbar {
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-group, .action-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .filter-group { flex: 1 1 auto; min-width: 0; }
+    input, select, textarea {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+      background: rgba(8, 8, 10, 0.85);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 9px;
+      transition: border-color var(--t-fast) var(--ease);
+    }
+    input::placeholder, textarea::placeholder { color: var(--text-muted); }
+    input:disabled, textarea:disabled { opacity: 0.45; cursor: not-allowed; }
+    .filter-group select, .filter-group input { min-width: 84px; }
+    .filter-val { flex: 1 1 130px; min-width: 100px; max-width: 240px; }
+
+    /* Data grid */
+    .grid-wrap { overflow-x: auto; max-width: 100%; }
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12px;
-      background: #161b22;
+      font-size: 12.5px;
     }
     th, td {
-      border: 1px solid #30363d;
-      padding: 6px 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
       text-align: left;
+      vertical-align: top;
       white-space: pre-wrap;
+      word-break: break-word;
+      max-width: 280px;
+      min-width: 84px;
     }
-    th { background: #21262d; color: #4cff9e; }
-    td.null-cell { color: #8b949e; font-style: italic; }
+    th {
+      font-family: var(--font-head);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+      background: rgba(255, 255, 255, 0.025);
+      white-space: nowrap;
+    }
+    tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+    tbody tr:last-child td { border-bottom: none; }
+    td.null-cell { color: var(--text-muted); font-style: italic; }
+    td.empty-str-cell { color: var(--text-muted); }
+    .reset-note { font-size: 11px; color: var(--text-muted); }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+    button:disabled:hover { background: var(--glass); border-color: var(--border); }
+    .btn-danger:disabled:hover { background: rgba(249, 115, 22, 0.14); border-color: rgba(249, 115, 22, 0.45); }
+    .isnull-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--text-2);
+      padding: 6px 9px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(8, 8, 10, 0.55);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .isnull-toggle input { width: auto; margin: 0; }
+    th.col-actions, td.col-actions { width: 1%; white-space: nowrap; min-width: 68px; max-width: none; text-align: right; }
+    .grid-empty { padding: 26px 16px; text-align: center; font-size: 12.5px; color: var(--text-muted); }
+
+    /* Side Drawer */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(0, 0, 0, 0.62);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity var(--t-mid) var(--ease), visibility var(--t-mid) var(--ease);
+    }
+    .backdrop.open { opacity: 1; visibility: visible; }
+    .drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      z-index: 50;
+      width: min(440px, 100vw);
+      height: 100%;
+      background: var(--glass-elevated);
+      backdrop-filter: blur(18px);
+      border-left: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform var(--t-mid) var(--ease);
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .drawer-head h3 {
+      margin: 0;
+      font-family: var(--font-head);
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .drawer-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex: 1;
+    }
+    .drawer-foot {
+      padding: 14px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label {
+      font-size: 12px;
+      color: var(--text-2);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .field input, .field select, .field textarea { width: 100%; }
+    .field textarea { min-height: 46px; resize: vertical; }
+    .field-note { font-size: 11px; color: var(--text-muted); }
+    .col-builder-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: rgba(8, 8, 10, 0.45);
+    }
+    .col-builder-row input[type="text"], .col-builder-row input:not([type]) { flex: 1 1 120px; }
+    .col-builder-row select { flex: 0 0 80px; }
+    .flag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      color: var(--text-2);
+      cursor: pointer;
+    }
+    .flag-chip input { width: auto; margin: 0; }
+    .warn-box {
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--err-border);
+      background: var(--err-bg);
+      color: var(--err);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    /* Toasts */
+    #toasts {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: min(360px, calc(100vw - 32px));
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      padding: 10px 12px;
+      border-radius: 10px;
+      backdrop-filter: blur(14px);
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      border: 1px solid var(--border-strong);
+      background: var(--glass-elevated);
+      animation: toastIn 180ms var(--ease);
+    }
+    .toast.ok { border-color: var(--ok-border); background: rgba(16, 30, 26, 0.92); color: var(--text); }
+    .toast.err { border-color: var(--err-border); background: var(--err-bg); color: var(--err); }
+    .toast.info { border-color: var(--border-strong); color: var(--text); }
+    .toast-tag {
+      font-family: var(--font-head);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      display: block;
+      margin-bottom: 2px;
+    }
+    .toast.ok .toast-tag { color: var(--ok); }
+    .toast.err .toast-tag { color: var(--err-accent); }
+    .toast.info .toast-tag { color: var(--text-2); }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+    .sidebar-backdrop { display: none; }
+
+    /* Responsive (360px mobile) */
+    @media (max-width: 860px) {
+      .brand-desc { display: none; }
+      .gh-label { display: none; }
+      .menu-toggle { display: inline-flex; }
+      .layout { grid-template-columns: 1fr; }
+      .sidebar {
+        position: fixed;
+        top: 60px;
+        left: 0;
+        bottom: 0;
+        z-index: 45;
+        width: min(270px, 84vw);
+        transform: translateX(-100%);
+        transition: transform var(--t-mid) var(--ease);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .sidebar-backdrop {
+        display: block;
+        position: fixed;
+        inset: 60px 0 0 0;
+        z-index: 42;
+        background: rgba(0, 0, 0, 0.58);
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity var(--t-mid) var(--ease), visibility var(--t-mid) var(--ease);
+      }
+      .sidebar-backdrop.open { opacity: 1; visibility: visible; }
+      main { padding: 14px 12px; }
+      .stats-row { max-width: none; }
+      .stat-value { font-size: 24px; }
+      .toolbar { padding: 12px; }
+      .filter-group { flex: 1 1 100%; }
+      .action-group { width: 100%; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <h1>BloodDB Playground</h1>
-  <p class="sub">All database logic runs in Blood compiled to WebAssembly. Table &amp; column names are case-sensitive. Filtering by null means IS NULL. No SQL, Firebase, charts, or persistence.</p>
-
-  <div id="status">Loading blooddb.wasm...</div>
-
-  <div class="grid">
-    <section>
-      <h2>1. Create Table</h2>
-      <label>Table name</label>
-      <input id="ct-table" placeholder="students" />
-      <label>Columns</label>
-      <div id="ct-cols"></div>
-      <button type="button" class="secondary" id="ct-add-col">+ Add column</button>
-      <button type="button" id="ct-submit">Create table</button>
-    </section>
-
-    <section>
-      <h2>2. Insert Row</h2>
-      <label>Table name</label>
-      <input id="ins-table" placeholder="students" />
-      <label>Values (in column order)</label>
-      <div id="ins-vals"></div>
-      <button type="button" class="secondary" id="ins-add-val">+ Add value</button>
-      <button type="button" id="ins-submit">Insert row</button>
-    </section>
-
-    <section>
-      <h2>3. Select All</h2>
-      <label>Table name</label>
-      <input id="sa-table" placeholder="students" />
-      <button type="button" id="sa-submit">Select all</button>
-    </section>
-
-    <section>
-      <h2>4. Filter by Column</h2>
-      <label>Table name</label>
-      <input id="sw-table" placeholder="students" />
-      <label>Column name</label>
-      <input id="sw-col" placeholder="grade" />
-      <label>Type</label>
-      <select id="sw-type">
-        <option value="0">int</option>
-        <option value="1">text</option>
-        <option value="2">null (IS NULL)</option>
-      </select>
-      <label>Value</label>
-      <textarea id="sw-val" placeholder="95"></textarea>
-      <button type="button" id="sw-submit">Filter rows</button>
-    </section>
-
-    <section>
-      <h2>5. Update Rows</h2>
-      <label>Table name</label>
-      <input id="up-table" placeholder="students" />
-      <label>Filter column</label>
-      <input id="up-fcol" placeholder="grade" />
-      <label>Filter type</label>
-      <select id="up-ftype">
-        <option value="0">int</option>
-        <option value="1">text</option>
-        <option value="2">null (IS NULL)</option>
-      </select>
-      <label>Filter value</label>
-      <textarea id="up-fval" placeholder="95"></textarea>
-      <label>Set column</label>
-      <input id="up-scol" placeholder="name" />
-      <label>New value type</label>
-      <select id="up-stype">
-        <option value="0">int</option>
-        <option value="1">text</option>
-        <option value="2">null</option>
-      </select>
-      <label>New value</label>
-      <textarea id="up-sval" placeholder="Updated"></textarea>
-      <button type="button" id="up-submit">Update rows</button>
-    </section>
-
-    <section>
-      <h2>6. Delete Rows</h2>
-      <label>Table name</label>
-      <input id="del-table" placeholder="students" />
-      <label>Filter column</label>
-      <input id="del-col" placeholder="id" />
-      <label>Filter type</label>
-      <select id="del-type">
-        <option value="0">int</option>
-        <option value="1">text</option>
-        <option value="2">null (IS NULL)</option>
-      </select>
-      <label>Filter value</label>
-      <textarea id="del-val" placeholder="1"></textarea>
-      <button type="button" class="danger" id="del-submit">Delete rows</button>
-      <button type="button" class="secondary" id="del-cancel" hidden>Cancel</button>
-    </section>
+  <div id="boot" role="status" aria-live="polite">
+    <div class="boot-ring" aria-hidden="true"></div>
+    <div class="boot-title">BloodDB</div>
+    <div class="boot-sub">Initializing Blood WebAssembly engine…</div>
   </div>
 
-  <div id="results"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button type="button" class="icon-btn menu-toggle" id="menu-btn" aria-label="Toggle tables menu">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2.5C12 2.5 5.5 10.2 5.5 14.5C5.5 18.09 8.41 21 12 21C15.59 21 18.5 18.09 18.5 14.5C18.5 10.2 12 2.5 12 2.5Z" fill="#fff"/></svg>
+      </div>
+      <span class="brand-name">BloodDB</span>
+      <span class="brand-desc">In-memory Blood database · WebAssembly</span>
+    </div>
+    <div class="top-actions">
+      <a class="gh-link" href="https://github.com/xG0x/blooddb" target="_blank" rel="noopener noreferrer" aria-label="View on GitHub">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+        <span class="gh-label">GitHub</span>
+      </a>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar" aria-label="Database tables">
+      <div class="side-label">Tables</div>
+      <div class="table-list" id="table-list"></div>
+      <div class="reset-note" style="padding:0 8px">Data resets on refresh.</div>
+      <button type="button" class="btn-primary" id="new-table-btn">+ New table</button>
+    </aside>
+
+    <main id="main">
+      <div class="stats-row">
+        <div class="glass stat-card">
+          <div class="stat-label">Tables</div>
+          <div class="stat-value" id="stat-tables">0</div>
+        </div>
+        <div class="glass stat-card">
+          <div class="stat-label">Total Rows</div>
+          <div class="stat-value" id="stat-rows">0</div>
+        </div>
+      </div>
+
+      <section class="glass empty-state" id="empty-state">
+        <div class="brand-mark" style="width:46px;height:46px;border-radius:14px" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 2.5C12 2.5 5.5 10.2 5.5 14.5C5.5 18.09 8.41 21 12 21C15.59 21 18.5 18.09 18.5 14.5C18.5 10.2 12 2.5 12 2.5Z" fill="#fff"/></svg>
+        </div>
+        <h2>Your in-memory database is empty</h2>
+        <p>Every table, constraint, and query runs inside Blood compiled to WebAssembly. Create a table or load sample data to explore right away.</p>
+        <div class="empty-actions">
+          <button type="button" class="btn-primary" id="load-sample-btn">Load sample data</button>
+          <button type="button" class="btn-ghost" id="empty-create-btn">Create table</button>
+        </div>
+      </section>
+
+      <div id="workspace" hidden>
+        <section class="glass table-header">
+          <div class="table-title-row">
+            <h1 class="table-title">
+              <span id="ws-table-name"></span>
+              <span class="table-meta" id="ws-table-meta"></span>
+            </h1>
+            <button type="button" class="btn-primary btn-sm" id="insert-btn">+ Insert row</button>
+          </div>
+          <div class="schema-strip" id="schema-strip"></div>
+        </section>
+
+        <section class="glass" style="margin-top:12px">
+          <div class="toolbar">
+            <div class="filter-group">
+              <select id="filter-col" aria-label="Filter column"></select>
+              <label class="isnull-toggle"><input type="checkbox" id="filter-isnull" /> is null</label>
+              <input id="filter-val" class="filter-val" type="text" placeholder="filter value" aria-label="Filter value" />
+              <button type="button" class="btn-sm" id="filter-apply">Filter</button>
+              <button type="button" class="btn-ghost btn-sm" id="filter-reset">Reset</button>
+            </div>
+            <div class="action-group">
+              <button type="button" class="btn-ghost btn-sm" id="bulk-update-btn">Bulk update</button>
+              <button type="button" class="btn-danger btn-sm" id="delete-btn" disabled>Delete matching</button>
+              <button type="button" class="btn-ghost btn-sm" id="delete-cancel-btn" hidden>Cancel</button>
+            </div>
+          </div>
+          <div class="grid-wrap" id="grid-wrap"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" id="drawer" aria-modal="true" role="dialog" aria-labelledby="drawer-title">
+    <div class="drawer-head">
+      <h3 id="drawer-title"></h3>
+      <button type="button" class="icon-btn" id="drawer-close" aria-label="Close drawer">✕</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+    <div class="drawer-foot" id="drawer-foot"></div>
+  </aside>
+
+  <div id="toasts" aria-live="polite"></div>
 
   <script type="module">
     const IN_CAP = 65536;
     const OUT_CAP = 65536;
     const ERR_OUTPUT_TOO_LARGE = -2147483647;
-    const FLAG_PK = 1;
-    const FLAG_UNIQUE = 2;
-    const FLAG_NOT_NULL = 4;
-    const TAG_INT = 0;
-    const TAG_TEXT = 1;
-    const TAG_NULL = 2;
+    const FLAG_PK = 1, FLAG_UNIQUE = 2, FLAG_NOT_NULL = 4;
+    const TAG_INT = 0, TAG_TEXT = 1, TAG_NULL = 2;
     const enc = new TextEncoder();
     const dec = new TextDecoder();
 
-    const statusEl = document.getElementById('status');
-    const resultsEl = document.getElementById('results');
+    const $ = (id) => document.getElementById(id);
+    const clearEl = (el) => { while (el.firstChild) el.removeChild(el.firstChild); };
 
-    function setStatus(kind, msg) {
-      statusEl.className = kind;
-      statusEl.textContent = msg;
-    }
+    // Selected table name & current filter only (schema/table metadata always comes from Blood).
+    let selectedTable = null;
+    let activeFilter = null; // { col, tag, val } | null
+    let lastMatchCount = 0;
+    let delArmed = false;
 
-    function clearEl(el) {
-      while (el.firstChild) el.removeChild(el.firstChild);
-    }
-
-    function bindNullToggle(selectEl, inputEl) {
-      const sync = () => {
-        const isNull = Number(selectEl.value) === TAG_NULL;
-        inputEl.disabled = isNull;
-      };
-      selectEl.addEventListener('change', sync);
-      sync();
-    }
-
-    function makeFlagCheckbox(labelText) {
-      const lbl = document.createElement('label');
-      lbl.className = 'flag';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      lbl.appendChild(cb);
-      lbl.appendChild(document.createTextNode(labelText));
-      return { lbl, cb };
-    }
-
-    function makeColumnRow(container, placeholder) {
-      const row = document.createElement('div');
-      row.className = 'row-inline';
-      const nameInput = document.createElement('input');
-      nameInput.placeholder = placeholder;
-      const typeSelect = document.createElement('select');
-      const optInt = document.createElement('option');
-      optInt.value = '0';
-      optInt.textContent = 'int';
-      const optText = document.createElement('option');
-      optText.value = '1';
-      optText.textContent = 'text';
-      typeSelect.appendChild(optInt);
-      typeSelect.appendChild(optText);
-
-      const pk = makeFlagCheckbox('PK');
-      const uq = makeFlagCheckbox('UQ');
-      const nn = makeFlagCheckbox('NN');
-      pk.cb.dataset.flag = 'pk';
-      uq.cb.dataset.flag = 'uq';
-      nn.cb.dataset.flag = 'nn';
-
-      const rm = document.createElement('button');
-      rm.type = 'button';
-      rm.className = 'secondary';
-      rm.textContent = '×';
-      rm.addEventListener('click', () => container.removeChild(row));
-
-      row.appendChild(nameInput);
-      row.appendChild(typeSelect);
-      row.appendChild(pk.lbl);
-      row.appendChild(uq.lbl);
-      row.appendChild(nn.lbl);
-      row.appendChild(rm);
-      container.appendChild(row);
-    }
-
-    function makeValueRow(container, placeholder) {
-      const row = document.createElement('div');
-      row.className = 'row-inline';
-      const typeSelect = document.createElement('select');
-      for (const [val, txt] of [['0', 'int'], ['1', 'text'], ['2', 'null']]) {
-        const opt = document.createElement('option');
-        opt.value = val;
-        opt.textContent = txt;
-        typeSelect.appendChild(opt);
-      }
-      const valInput = document.createElement('textarea');
-      valInput.placeholder = placeholder;
-      valInput.rows = 1;
-      bindNullToggle(typeSelect, valInput);
-
-      const rm = document.createElement('button');
-      rm.type = 'button';
-      rm.className = 'secondary';
-      rm.textContent = '×';
-      rm.addEventListener('click', () => container.removeChild(row));
-
-      row.appendChild(typeSelect);
-      row.appendChild(valInput);
-      row.appendChild(rm);
-      container.appendChild(row);
-    }
-
-    const ctCols = document.getElementById('ct-cols');
-    const insVals = document.getElementById('ins-vals');
-    makeColumnRow(ctCols, 'id');
-    makeValueRow(insVals, 'value');
-    document.getElementById('ct-add-col').addEventListener('click', () => makeColumnRow(ctCols, 'column'));
-    document.getElementById('ins-add-val').addEventListener('click', () => makeValueRow(insVals, 'value'));
-
-    bindNullToggle(document.getElementById('sw-type'), document.getElementById('sw-val'));
-    bindNullToggle(document.getElementById('up-ftype'), document.getElementById('up-fval'));
-    bindNullToggle(document.getElementById('up-stype'), document.getElementById('up-sval'));
-    bindNullToggle(document.getElementById('del-type'), document.getElementById('del-val'));
-
-    // Length-prefixed binary encoder (u32 LE length + UTF-8 bytes)
     class Writer {
       constructor() { this.chunks = []; this.len = 0; }
       u8(v) { this.chunks.push(Uint8Array.of(v & 0xff)); this.len += 1; }
       u32(v) {
         const b = new Uint8Array(4);
         new DataView(b.buffer).setUint32(0, v >>> 0, true);
-        this.chunks.push(b);
-        this.len += 4;
+        this.chunks.push(b); this.len += 4;
       }
       str(s) {
         const b = enc.encode(s);
-        this.u32(b.length);
-        this.chunks.push(b);
-        this.len += b.length;
+        this.u32(b.length); this.chunks.push(b); this.len += b.length;
       }
       val(tag, text) {
         this.u8(tag);
@@ -330,52 +790,366 @@
       }
     }
 
-    function decodeRows(bytes) {
+    function reader(bytes) {
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       let pos = 0;
       const u8 = () => bytes[pos++];
-      const u32 = () => {
-        const v = dv.getUint32(pos, true);
-        pos += 4;
-        return v;
-      };
-      const str = () => {
-        const n = u32();
-        const s = dec.decode(bytes.subarray(pos, pos + n));
-        pos += n;
-        return s;
-      };
-      const colCount = u32();
+      const u32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
+      const str = () => { const n = u32(); const s = dec.decode(bytes.subarray(pos, pos + n)); pos += n; return s; };
+      return { u8, u32, str };
+    }
+
+    function decodeOverview(bytes) {
+      const r = reader(bytes);
+      const count = r.u32();
+      const tables = [];
+      for (let i = 0; i < count; i++) tables.push({ name: r.str(), rows: r.u32() });
+      const totalRows = r.u32();
+      return { tables, totalRows };
+    }
+
+    function decodeSchema(bytes) {
+      const r = reader(bytes);
+      const name = r.str();
+      const rowCount = r.u32();
+      const colCount = r.u32();
+      const columns = [];
+      for (let i = 0; i < colCount; i++) {
+        const colName = r.str();
+        const typeTag = r.u8();
+        const flags = r.u8();
+        columns.push({
+          name: colName,
+          typeTag,
+          pk: (flags & FLAG_PK) !== 0,
+          uq: (flags & FLAG_UNIQUE) !== 0,
+          nn: (flags & FLAG_NOT_NULL) !== 0,
+        });
+      }
+      return { name, rowCount, columns };
+    }
+
+    function decodeRows(bytes) {
+      const r = reader(bytes);
+      const colCount = r.u32();
       const cols = [];
-      for (let i = 0; i < colCount; i++) cols.push(str());
-      const rowCount = u32();
+      for (let i = 0; i < colCount; i++) cols.push(r.str());
+      const rowCount = r.u32();
       const rows = [];
-      for (let r = 0; r < rowCount; r++) {
+      for (let i = 0; i < rowCount; i++) {
         const row = [];
         for (let c = 0; c < colCount; c++) {
-          const tag = u8();
-          if (tag === TAG_NULL) {
-            row.push({ isNull: true, text: 'NULL' });
-          } else {
-            row.push({ isNull: false, text: str() });
-          }
+          const tag = r.u8();
+          row.push(tag === TAG_NULL ? { tag, text: 'NULL' } : { tag, text: r.str() });
         }
         rows.push(row);
       }
       return { cols, rows };
     }
 
-    function renderRows(cols, rows) {
-      clearEl(resultsEl);
+    function makeIconSvg(kind) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '16');
+      svg.setAttribute('height', '16');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.style.flex = '0 0 auto';
+      svg.style.marginTop = '1px';
+      if (kind === 'err') {
+        const p = document.createElementNS(ns, 'path');
+        p.setAttribute('d', 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z');
+        const l1 = document.createElementNS(ns, 'line'); l1.setAttribute('x1', '12'); l1.setAttribute('y1', '9'); l1.setAttribute('x2', '12'); l1.setAttribute('y2', '13');
+        const l2 = document.createElementNS(ns, 'line'); l2.setAttribute('x1', '12'); l2.setAttribute('y1', '17'); l2.setAttribute('x2', '12.01'); l2.setAttribute('y2', '17');
+        svg.append(p, l1, l2);
+      } else if (kind === 'ok') {
+        const c = document.createElementNS(ns, 'path');
+        c.setAttribute('d', 'M20 6L9 17l-5-5');
+        svg.appendChild(c);
+      } else {
+        const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '9');
+        const l1 = document.createElementNS(ns, 'line'); l1.setAttribute('x1', '12'); l1.setAttribute('y1', '8'); l1.setAttribute('x2', '12'); l1.setAttribute('y2', '12');
+        const l2 = document.createElementNS(ns, 'line'); l2.setAttribute('x1', '12'); l2.setAttribute('y1', '16'); l2.setAttribute('x2', '12.01'); l2.setAttribute('y2', '16');
+        svg.append(c, l1, l2);
+      }
+      return svg;
+    }
+
+    function toast(kind, msg) {
+      const box = document.createElement('div');
+      box.className = `toast ${kind}`;
+      box.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+      box.appendChild(makeIconSvg(kind));
+      const textWrap = document.createElement('div');
+      const tag = document.createElement('span');
+      tag.className = 'toast-tag';
+      tag.textContent = kind === 'err' ? 'ERROR' : (kind === 'ok' ? 'SUCCESS' : 'INFO');
+      const body = document.createElement('span');
+      body.textContent = msg;
+      textWrap.append(tag, body);
+      box.appendChild(textWrap);
+      $('toasts').appendChild(box);
+      setTimeout(() => { if (box.parentNode) box.parentNode.removeChild(box); }, kind === 'err' ? 5200 : 3200);
+    }
+
+    // Boot WASM
+    let e, handle, inPtr, outPtr;
+    try {
+      const resp = await fetch('./blooddb.wasm');
+      const { instance } = await WebAssembly.instantiateStreaming(resp, { env: {} });
+      e = instance.exports;
+      if (typeof e.__wasm_call_ctors === 'function') e.__wasm_call_ctors();
+      handle = e.web_new();
+      inPtr = e.blood_alloc(IN_CAP, 1) >>> 0;
+      outPtr = e.blood_alloc(OUT_CAP, 1) >>> 0;
+    } catch (err) {
+      $('boot').querySelector('.boot-sub').textContent = `Failed to load blooddb.wasm: ${err.message}`;
+      throw err;
+    }
+
+    function callWasm(fn, payload) {
+      if (payload && payload.length > IN_CAP) {
+        toast('err', `Input exceeds WASM buffer size (${payload.length} > ${IN_CAP} bytes).`);
+        return null;
+      }
+      if (payload) new Uint8Array(e.memory.buffer, inPtr, payload.length).set(payload);
+      const code = payload ? fn(handle, inPtr, payload.length, outPtr, OUT_CAP) : fn(handle, outPtr, OUT_CAP);
+      if (code === ERR_OUTPUT_TOO_LARGE) {
+        toast('err', `Output exceeds WASM buffer size (${OUT_CAP} bytes).`);
+        return null;
+      }
+      if (code < 0) {
+        toast('err', dec.decode(new Uint8Array(e.memory.buffer, outPtr, -code)));
+        return null;
+      }
+      return new Uint8Array(e.memory.buffer, outPtr, code).slice();
+    }
+
+    function getOverviewFromBlood() {
+      const res = callWasm(e.web_list_tables, null);
+      return res ? decodeOverview(res) : { tables: [], totalRows: 0 };
+    }
+
+    function getSchemaFromBlood(name) {
+      const w = new Writer(); w.str(name);
+      const res = callWasm(e.web_get_schema, w.finish());
+      return res ? decodeSchema(res) : null;
+    }
+
+    function syncDeleteButton() {
+      const btn = $('delete-btn');
+      if (!activeFilter) {
+        delArmed = false;
+        btn.disabled = true;
+        btn.textContent = 'Delete matching';
+        btn.classList.remove('armed');
+        $('delete-cancel-btn').hidden = true;
+        return;
+      }
+      btn.disabled = false;
+      if (delArmed) {
+        btn.textContent = `Confirm delete (${lastMatchCount})`;
+        btn.classList.add('armed');
+        $('delete-cancel-btn').hidden = false;
+      } else {
+        btn.textContent = `Delete ${lastMatchCount} matching`;
+        btn.classList.remove('armed');
+        $('delete-cancel-btn').hidden = true;
+      }
+    }
+
+    function resetDeleteConfirm() {
+      delArmed = false;
+      syncDeleteButton();
+    }
+
+    function closeSidebar() {
+      $('sidebar').classList.remove('open');
+      $('sidebar-backdrop').classList.remove('open');
+    }
+
+    $('menu-btn').addEventListener('click', () => {
+      $('sidebar').classList.toggle('open');
+      $('sidebar-backdrop').classList.toggle('open');
+    });
+    $('sidebar-backdrop').addEventListener('click', closeSidebar);
+
+    function openDrawer(title, bodyBuilder, footBuilder) {
+      $('drawer-title').textContent = title;
+      clearEl($('drawer-body'));
+      clearEl($('drawer-foot'));
+      bodyBuilder($('drawer-body'));
+      footBuilder($('drawer-foot'));
+      $('drawer').classList.add('open');
+      $('drawer-backdrop').classList.add('open');
+    }
+
+    function closeDrawer() {
+      $('drawer').classList.remove('open');
+      $('drawer-backdrop').classList.remove('open');
+    }
+    $('drawer-close').addEventListener('click', closeDrawer);
+    $('drawer-backdrop').addEventListener('click', closeDrawer);
+
+    function bindNullToggle(sel, inp) {
+      const sync = () => { inp.disabled = Number(sel.value) === TAG_NULL; };
+      sel.addEventListener('change', sync);
+      sync();
+    }
+
+    function addBadges(container, col) {
+      if (col.pk) { const b = document.createElement('span'); b.className = 'badge badge-pk'; b.textContent = 'PK'; container.appendChild(b); }
+      if (col.uq && !col.pk) { const b = document.createElement('span'); b.className = 'badge badge-uq'; b.textContent = 'UQ'; container.appendChild(b); }
+      if (col.nn && !col.pk) { const b = document.createElement('span'); b.className = 'badge badge-nn'; b.textContent = 'NN'; container.appendChild(b); }
+    }
+
+    function renderFilterControls(schema) {
+      const sel = $('filter-col');
+      const prev = activeFilter ? activeFilter.col : sel.value;
+      clearEl(sel);
+      for (const col of schema.columns) {
+        const opt = document.createElement('option');
+        opt.value = col.name;
+        opt.textContent = col.name;
+        sel.appendChild(opt);
+      }
+      if (schema.columns.some((c) => c.name === prev)) sel.value = prev;
+      const syncInput = () => {
+        const isNull = $('filter-isnull').checked;
+        const col = schema.columns.find((c) => c.name === sel.value);
+        $('filter-val').disabled = isNull;
+        $('filter-val').placeholder = isNull
+          ? 'IS NULL'
+          : (col && col.typeTag === TAG_INT ? 'integer' : 'text value');
+      };
+      sel.onchange = syncInput;
+      syncInput();
+    }
+
+    function render() {
+      const overview = getOverviewFromBlood();
+      $('stat-tables').textContent = String(overview.tables.length);
+      $('stat-rows').textContent = String(overview.totalRows);
+
+      const list = $('table-list');
+      clearEl(list);
+      if (overview.tables.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'sidebar-empty';
+        empty.textContent = 'No tables yet.';
+        list.appendChild(empty);
+        selectedTable = null;
+        $('empty-state').hidden = false;
+        $('workspace').hidden = true;
+        return;
+      }
+
+      if (!selectedTable || !overview.tables.some((t) => t.name === selectedTable)) {
+        selectedTable = overview.tables[0].name;
+        activeFilter = null;
+      }
+
+      for (const t of overview.tables) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `table-item${t.name === selectedTable ? ' active' : ''}`;
+        const n = document.createElement('span');
+        n.className = 'table-item-name';
+        n.textContent = t.name;
+        const cnt = document.createElement('span');
+        cnt.className = 'table-count';
+        cnt.textContent = String(t.rows);
+        btn.append(n, cnt);
+        btn.addEventListener('click', () => {
+          selectedTable = t.name;
+          activeFilter = null;
+          $('filter-val').value = '';
+          resetDeleteConfirm();
+          closeSidebar();
+          render();
+        });
+        list.appendChild(btn);
+      }
+
+      $('empty-state').hidden = true;
+      $('workspace').hidden = false;
+
+      const schema = getSchemaFromBlood(selectedTable);
+      if (!schema) return;
+      const pkIndex = schema.columns.findIndex((c) => c.pk);
+      const hasPk = pkIndex >= 0;
+
+      $('ws-table-name').textContent = schema.name;
+      $('ws-table-meta').textContent = `${schema.rowCount} row(s) · ${schema.columns.length} col(s)${hasPk ? '' : ' · no PK'}`;
+
+      const strip = $('schema-strip');
+      clearEl(strip);
+      for (const col of schema.columns) {
+        const pill = document.createElement('span');
+        pill.className = 'schema-pill';
+        const nm = document.createElement('span');
+        nm.textContent = col.name;
+        const ty = document.createElement('span');
+        ty.className = 'schema-type';
+        ty.textContent = col.typeTag === TAG_INT ? 'int' : 'text';
+        pill.append(nm, ty);
+        addBadges(pill, col);
+        strip.appendChild(pill);
+      }
+
+      renderFilterControls(schema);
+
+      // Query rows from Blood
+      let res;
+      if (activeFilter) {
+        const w = new Writer();
+        w.str(schema.name);
+        w.str(activeFilter.col);
+        w.val(activeFilter.tag, activeFilter.val);
+        res = callWasm(e.web_select_where, w.finish());
+      } else {
+        const w = new Writer();
+        w.str(schema.name);
+        res = callWasm(e.web_select_all, w.finish());
+      }
+
+      const wrap = $('grid-wrap');
+      clearEl(wrap);
+      if (!res) {
+        lastMatchCount = 0;
+        syncDeleteButton();
+        return;
+      }
+      const { cols, rows } = decodeRows(res);
+      lastMatchCount = rows.length;
+      syncDeleteButton();
+      if (rows.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'grid-empty';
+        empty.textContent = activeFilter ? 'No rows match the current filter.' : 'This table has no rows yet. Click "+ Insert row" to add one.';
+        wrap.appendChild(empty);
+        return;
+      }
+
       const table = document.createElement('table');
       const thead = document.createElement('thead');
-      const trHead = document.createElement('tr');
-      for (const col of cols) {
+      const trH = document.createElement('tr');
+      for (const c of cols) {
         const th = document.createElement('th');
-        th.textContent = col;
-        trHead.appendChild(th);
+        th.textContent = c;
+        trH.appendChild(th);
       }
-      thead.appendChild(trHead);
+      if (hasPk) {
+        const thA = document.createElement('th');
+        thA.className = 'col-actions';
+        thA.textContent = 'Actions';
+        trH.appendChild(thA);
+      }
+      thead.appendChild(trH);
       table.appendChild(thead);
 
       const tbody = document.createElement('tbody');
@@ -383,145 +1157,375 @@
         const tr = document.createElement('tr');
         for (const cell of row) {
           const td = document.createElement('td');
-          td.textContent = cell.text;
-          if (cell.isNull) td.className = 'null-cell';
+          if (cell.tag === TAG_NULL) {
+            td.textContent = 'NULL';
+            td.className = 'null-cell';
+          } else if (cell.tag === TAG_TEXT && cell.text === '') {
+            td.textContent = '""';
+            td.className = 'empty-str-cell';
+          } else {
+            td.textContent = cell.text;
+          }
           tr.appendChild(td);
+        }
+        if (hasPk) {
+          const tdA = document.createElement('td');
+          tdA.className = 'col-actions';
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn-ghost btn-sm';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', () => openEditRowDrawer(schema, pkIndex, row));
+          tdA.appendChild(editBtn);
+          tr.appendChild(tdA);
         }
         tbody.appendChild(tr);
       }
       table.appendChild(tbody);
-      resultsEl.appendChild(table);
+      wrap.appendChild(table);
     }
 
-    const resp = await fetch('./blooddb.wasm');
-    const { instance } = await WebAssembly.instantiateStreaming(resp, { env: {} });
-    const e = instance.exports;
-    if (typeof e.__wasm_call_ctors === 'function') e.__wasm_call_ctors();
-
-    const handle = e.web_new();
-    const inPtr = e.blood_alloc(IN_CAP, 1) >>> 0;
-    const outPtr = e.blood_alloc(OUT_CAP, 1) >>> 0;
-
-    function callWasm(fn, payload) {
-      if (payload.length > IN_CAP) {
-        setStatus('err', `Input exceeds WASM buffer size (${payload.length} > ${IN_CAP} bytes).`);
-        return null;
-      }
-      new Uint8Array(e.memory.buffer, inPtr, payload.length).set(payload);
-      const code = fn(handle, inPtr, payload.length, outPtr, OUT_CAP);
-      if (code === ERR_OUTPUT_TOO_LARGE) {
-        setStatus('err', `Output exceeds WASM buffer size (${OUT_CAP} bytes).`);
-        return null;
-      }
-      if (code < 0) {
-        const errLen = -code;
-        const msg = dec.decode(new Uint8Array(e.memory.buffer, outPtr, errLen));
-        setStatus('err', msg);
-        return null;
-      }
-      return new Uint8Array(e.memory.buffer, outPtr, code).slice();
-    }
-
-    setStatus('ok', 'Ready. BloodDB WASM module loaded.');
-
-    document.getElementById('ct-submit').addEventListener('click', () => {
-      const w = new Writer();
-      w.str(document.getElementById('ct-table').value);
-      const rows = Array.from(ctCols.children);
-      w.u32(rows.length);
-      for (const r of rows) {
-        w.str(r.querySelector('input:not([type="checkbox"])').value);
-        w.u8(Number(r.querySelector('select').value));
-        let flags = 0;
-        if (r.querySelector('[data-flag="pk"]').checked) flags |= FLAG_PK;
-        if (r.querySelector('[data-flag="uq"]').checked) flags |= FLAG_UNIQUE;
-        if (r.querySelector('[data-flag="nn"]').checked) flags |= FLAG_NOT_NULL;
-        w.u8(flags);
-      }
-      const res = callWasm(e.web_create_table, w.finish());
-      if (res !== null) setStatus('ok', dec.decode(res));
+    // Filter handlers (type taken from Blood schema; optional "is null" checkbox)
+    $('filter-isnull').addEventListener('change', () => {
+      const isNull = $('filter-isnull').checked;
+      $('filter-val').disabled = isNull;
+      if (isNull) $('filter-val').placeholder = 'IS NULL';
+    });
+    $('filter-apply').addEventListener('click', () => {
+      if (!selectedTable) return;
+      const schema = getSchemaFromBlood(selectedTable);
+      if (!schema) return;
+      const colName = $('filter-col').value;
+      const col = schema.columns.find((c) => c.name === colName);
+      if (!col) return;
+      const isNull = $('filter-isnull').checked;
+      activeFilter = {
+        col: colName,
+        tag: isNull ? TAG_NULL : col.typeTag,
+        val: isNull ? '' : $('filter-val').value,
+      };
+      resetDeleteConfirm();
+      render();
+    });
+    $('filter-reset').addEventListener('click', () => {
+      activeFilter = null;
+      $('filter-isnull').checked = false;
+      $('filter-val').value = '';
+      $('filter-val').disabled = false;
+      resetDeleteConfirm();
+      render();
     });
 
-    document.getElementById('ins-submit').addEventListener('click', () => {
-      const w = new Writer();
-      w.str(document.getElementById('ins-table').value);
-      const rows = Array.from(insVals.children);
-      w.u32(rows.length);
-      for (const r of rows) {
-        w.val(Number(r.querySelector('select').value), r.querySelector('textarea').value);
-      }
-      const res = callWasm(e.web_insert, w.finish());
-      if (res !== null) setStatus('ok', dec.decode(res));
-    });
-
-    document.getElementById('sa-submit').addEventListener('click', () => {
-      const w = new Writer();
-      w.str(document.getElementById('sa-table').value);
-      const res = callWasm(e.web_select_all, w.finish());
-      if (res !== null) {
-        const { cols, rows } = decodeRows(res);
-        renderRows(cols, rows);
-        setStatus('ok', `Returned ${rows.length} row(s).`);
-      }
-    });
-
-    document.getElementById('sw-submit').addEventListener('click', () => {
-      const w = new Writer();
-      w.str(document.getElementById('sw-table').value);
-      w.str(document.getElementById('sw-col').value);
-      w.val(Number(document.getElementById('sw-type').value), document.getElementById('sw-val').value);
-      const res = callWasm(e.web_select_where, w.finish());
-      if (res !== null) {
-        const { cols, rows } = decodeRows(res);
-        renderRows(cols, rows);
-        setStatus('ok', `Returned ${rows.length} matching row(s).`);
-      }
-    });
-
-    document.getElementById('up-submit').addEventListener('click', () => {
-      const w = new Writer();
-      w.str(document.getElementById('up-table').value);
-      w.str(document.getElementById('up-fcol').value);
-      w.val(Number(document.getElementById('up-ftype').value), document.getElementById('up-fval').value);
-      w.str(document.getElementById('up-scol').value);
-      w.val(Number(document.getElementById('up-stype').value), document.getElementById('up-sval').value);
-      const res = callWasm(e.web_update_where, w.finish());
-      if (res !== null) setStatus('ok', dec.decode(res));
-    });
-
-    // Delete requires a second confirm click.
-    const delBtn = document.getElementById('del-submit');
-    const delCancel = document.getElementById('del-cancel');
-    let delArmed = false;
-
-    function resetDeleteConfirm() {
-      delArmed = false;
-      delBtn.textContent = 'Delete rows';
-      delCancel.hidden = true;
-    }
-
-    delCancel.addEventListener('click', resetDeleteConfirm);
-    for (const id of ['del-table', 'del-col', 'del-type', 'del-val']) {
-      document.getElementById(id).addEventListener('input', resetDeleteConfirm);
-      document.getElementById(id).addEventListener('change', resetDeleteConfirm);
-    }
-
-    delBtn.addEventListener('click', () => {
+    // Two-click Delete confirm (only enabled when a filter is applied)
+    $('delete-cancel-btn').addEventListener('click', resetDeleteConfirm);
+    $('delete-btn').addEventListener('click', () => {
+      if (!selectedTable || !activeFilter) return;
+      const schema = getSchemaFromBlood(selectedTable);
+      if (!schema) return;
       if (!delArmed) {
         delArmed = true;
-        delBtn.textContent = 'Confirm delete';
-        delCancel.hidden = false;
-        setStatus('ok', 'Click "Confirm delete" to permanently delete matching rows.');
+        syncDeleteButton();
+        const label = activeFilter.tag === TAG_NULL
+          ? `${activeFilter.col} IS NULL`
+          : `${activeFilter.col} = "${activeFilter.val}"`;
+        toast('info', `Click "Confirm delete (${lastMatchCount})" to delete ${lastMatchCount} matching row(s) where ${label}.`);
         return;
       }
+      const target = activeFilter;
       resetDeleteConfirm();
       const w = new Writer();
-      w.str(document.getElementById('del-table').value);
-      w.str(document.getElementById('del-col').value);
-      w.val(Number(document.getElementById('del-type').value), document.getElementById('del-val').value);
+      w.str(schema.name);
+      w.str(target.col);
+      w.val(target.tag, target.val);
       const res = callWasm(e.web_delete_where, w.finish());
-      if (res !== null) setStatus('ok', dec.decode(res));
+      if (res) {
+        toast('ok', dec.decode(res));
+        render();
+      }
     });
+
+    // New Table Drawer
+    function openCreateTableDrawer() {
+      let tableInput;
+      const colRows = [];
+      openDrawer('Create table', (body) => {
+        const f = document.createElement('div'); f.className = 'field';
+        const l = document.createElement('label'); l.textContent = 'Table name (case-sensitive)';
+        tableInput = document.createElement('input'); tableInput.placeholder = 'students';
+        f.append(l, tableInput);
+        body.appendChild(f);
+
+        const colsWrap = document.createElement('div'); colsWrap.style.display = 'flex'; colsWrap.style.flexDirection = 'column'; colsWrap.style.gap = '8px';
+        const addColRow = (defName = '', defType = '0', defFlags = {}) => {
+          const r = document.createElement('div'); r.className = 'col-builder-row';
+          const nm = document.createElement('input'); nm.placeholder = 'column'; nm.value = defName;
+          const ty = document.createElement('select');
+          for (const [v, t] of [['0', 'int'], ['1', 'text']]) {
+            const o = document.createElement('option'); o.value = v; o.textContent = t; ty.appendChild(o);
+          }
+          ty.value = defType;
+          const mkFlag = (txt, checked) => {
+            const lb = document.createElement('label'); lb.className = 'flag-chip';
+            const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!checked;
+            lb.append(cb, document.createTextNode(txt));
+            return { lb, cb };
+          };
+          const pk = mkFlag('PK', defFlags.pk), uq = mkFlag('UQ', defFlags.uq), nn = mkFlag('NN', defFlags.nn);
+          const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'btn-ghost btn-sm'; rm.textContent = '×';
+          const entry = { r, nm, ty, pk: pk.cb, uq: uq.cb, nn: nn.cb };
+          colRows.push(entry);
+          rm.addEventListener('click', () => {
+            const idx = colRows.indexOf(entry);
+            if (idx >= 0) colRows.splice(idx, 1);
+            colsWrap.removeChild(r);
+          });
+          r.append(nm, ty, pk.lb, uq.lb, nn.lb, rm);
+          colsWrap.appendChild(r);
+        };
+        addColRow('id', '0', { pk: true });
+        addColRow('name', '1', { nn: true });
+        body.appendChild(colsWrap);
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button'; addBtn.className = 'btn-ghost btn-sm'; addBtn.textContent = '+ Add column';
+        addBtn.addEventListener('click', () => addColRow());
+        body.appendChild(addBtn);
+      }, (foot) => {
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn-ghost'; cancel.textContent = 'Cancel'; cancel.onclick = closeDrawer;
+        const submit = document.createElement('button'); submit.type = 'button'; submit.className = 'btn-primary'; submit.textContent = 'Create table';
+        submit.onclick = () => {
+          const w = new Writer();
+          w.str(tableInput.value);
+          w.u32(colRows.length);
+          for (const c of colRows) {
+            w.str(c.nm.value);
+            w.u8(Number(c.ty.value));
+            let flags = 0;
+            if (c.pk.checked) flags |= FLAG_PK;
+            if (c.uq.checked) flags |= FLAG_UNIQUE;
+            if (c.nn.checked) flags |= FLAG_NOT_NULL;
+            w.u8(flags);
+          }
+          const res = callWasm(e.web_create_table, w.finish());
+          if (res) {
+            selectedTable = tableInput.value;
+            activeFilter = null;
+            toast('ok', dec.decode(res));
+            closeDrawer();
+            render();
+          }
+        };
+        foot.append(cancel, submit);
+      });
+    }
+
+    // Insert Row Drawer (fields generated from Blood schema)
+    function openInsertRowDrawer() {
+      const schema = getSchemaFromBlood(selectedTable);
+      if (!schema) return;
+      const inputs = [];
+      openDrawer(`Insert into ${schema.name}`, (body) => {
+        for (const col of schema.columns) {
+          const f = document.createElement('div'); f.className = 'field';
+          const l = document.createElement('label');
+          l.textContent = `${col.name} (${col.typeTag === TAG_INT ? 'int' : 'text'})`;
+          addBadges(l, col);
+          const row = document.createElement('div'); row.style.display = 'flex'; row.style.gap = '6px';
+          const ty = document.createElement('select'); ty.style.width = '92px'; ty.style.flex = '0 0 92px';
+          for (const [v, t] of [['0', 'int'], ['1', 'text'], ['2', 'null']]) {
+            const o = document.createElement('option'); o.value = v; o.textContent = t; ty.appendChild(o);
+          }
+          ty.value = String(col.typeTag);
+          const inp = document.createElement(col.typeTag === TAG_TEXT ? 'textarea' : 'input');
+          inp.placeholder = col.typeTag === TAG_INT ? 'integer' : 'text value';
+          bindNullToggle(ty, inp);
+          row.append(ty, inp);
+          f.append(l, row);
+          body.appendChild(f);
+          inputs.push({ ty, inp });
+        }
+      }, (foot) => {
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn-ghost'; cancel.textContent = 'Cancel'; cancel.onclick = closeDrawer;
+        const submit = document.createElement('button'); submit.type = 'button'; submit.className = 'btn-primary'; submit.textContent = 'Insert row';
+        submit.onclick = () => {
+          const w = new Writer();
+          w.str(schema.name);
+          w.u32(inputs.length);
+          for (const x of inputs) w.val(Number(x.ty.value), x.inp.value);
+          const res = callWasm(e.web_insert, w.finish());
+          if (res) {
+            toast('ok', dec.decode(res));
+            closeDrawer();
+            render();
+          }
+        };
+        foot.append(cancel, submit);
+      });
+    }
+
+    // Single-row Edit Drawer (PK tables ONLY, uses atomic web_update_by_pk)
+    function openEditRowDrawer(schema, pkIndex, row) {
+      const pkCell = row[pkIndex];
+      const inputs = [];
+      openDrawer(`Edit row (${schema.columns[pkIndex].name} = ${pkCell.text})`, (body) => {
+        const note = document.createElement('div');
+        note.className = 'field-note';
+        note.textContent = 'All column changes are applied atomically in Blood (all succeed or none change).';
+        body.appendChild(note);
+        for (let i = 0; i < schema.columns.length; i++) {
+          const col = schema.columns[i];
+          const cell = row[i];
+          const f = document.createElement('div'); f.className = 'field';
+          const l = document.createElement('label');
+          l.textContent = `${col.name} (${col.typeTag === TAG_INT ? 'int' : 'text'})`;
+          addBadges(l, col);
+          const r = document.createElement('div'); r.style.display = 'flex'; r.style.gap = '6px';
+          const ty = document.createElement('select'); ty.style.width = '92px'; ty.style.flex = '0 0 92px';
+          for (const [v, t] of [['0', 'int'], ['1', 'text'], ['2', 'null']]) {
+            const o = document.createElement('option'); o.value = v; o.textContent = t; ty.appendChild(o);
+          }
+          ty.value = String(cell.tag);
+          const inp = document.createElement(col.typeTag === TAG_TEXT ? 'textarea' : 'input');
+          inp.value = cell.tag === TAG_NULL ? '' : cell.text;
+          bindNullToggle(ty, inp);
+          r.append(ty, inp);
+          f.append(l, r);
+          body.appendChild(f);
+          inputs.push({ ty, inp });
+        }
+      }, (foot) => {
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn-ghost'; cancel.textContent = 'Cancel'; cancel.onclick = closeDrawer;
+        const submit = document.createElement('button'); submit.type = 'button'; submit.className = 'btn-primary'; submit.textContent = 'Save changes';
+        submit.onclick = () => {
+          const w = new Writer();
+          w.str(schema.name);
+          w.val(pkCell.tag, pkCell.text);
+          w.u32(inputs.length);
+          for (const x of inputs) w.val(Number(x.ty.value), x.inp.value);
+          const res = callWasm(e.web_update_by_pk, w.finish());
+          if (res) {
+            toast('ok', dec.decode(res));
+            closeDrawer();
+            render();
+          }
+        };
+        foot.append(cancel, submit);
+      });
+    }
+
+    // Bulk Update Drawer (warns with exact match count before confirming)
+    function openBulkUpdateDrawer() {
+      const schema = getSchemaFromBlood(selectedTable);
+      if (!schema) return;
+      let fCol, fType, fVal, sCol, sType, sVal, warnBox, submitBtn, armed = false;
+      openDrawer(`Bulk update ${schema.name}`, (body) => {
+        const makeColSel = () => {
+          const s = document.createElement('select');
+          for (const c of schema.columns) {
+            const o = document.createElement('option'); o.value = c.name; o.textContent = c.name; s.appendChild(o);
+          }
+          return s;
+        };
+        const makeTypeSel = () => {
+          const s = document.createElement('select');
+          for (const [v, t] of [['0', 'int'], ['1', 'text'], ['2', 'null (IS NULL)']]) {
+            const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o);
+          }
+          return s;
+        };
+        const mkField = (labelText, ...els) => {
+          const f = document.createElement('div'); f.className = 'field';
+          const l = document.createElement('label'); l.textContent = labelText;
+          f.append(l, ...els); body.appendChild(f);
+        };
+        fCol = makeColSel(); fType = makeTypeSel(); fVal = document.createElement('textarea'); fVal.placeholder = 'match value';
+        sCol = makeColSel(); sType = makeTypeSel(); sVal = document.createElement('textarea'); sVal.placeholder = 'new value';
+        if (activeFilter) { fCol.value = activeFilter.col; fType.value = String(activeFilter.tag); fVal.value = activeFilter.val; }
+        bindNullToggle(fType, fVal); bindNullToggle(sType, sVal);
+        mkField('Where column', fCol);
+        mkField('Match type & value', fType, fVal);
+        mkField('Set column', sCol);
+        mkField('New type & value', sType, sVal);
+        warnBox = document.createElement('div'); warnBox.className = 'warn-box'; warnBox.hidden = true;
+        body.appendChild(warnBox);
+        const disarm = () => { armed = false; warnBox.hidden = true; if (submitBtn) submitBtn.textContent = 'Preview matches'; };
+        for (const el of [fCol, fType, fVal, sCol, sType, sVal]) {
+          el.addEventListener('input', disarm); el.addEventListener('change', disarm);
+        }
+      }, (foot) => {
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn-ghost'; cancel.textContent = 'Cancel'; cancel.onclick = closeDrawer;
+        submitBtn = document.createElement('button'); submitBtn.type = 'button'; submitBtn.className = 'btn-primary'; submitBtn.textContent = 'Preview matches';
+        submitBtn.onclick = () => {
+          if (!armed) {
+            const pw = new Writer();
+            pw.str(schema.name); pw.str(fCol.value); pw.val(Number(fType.value), fVal.value);
+            const pres = callWasm(e.web_select_where, pw.finish());
+            if (!pres) return;
+            const { rows } = decodeRows(pres);
+            warnBox.textContent = `${rows.length} row(s) will be updated. Updates are atomic — if any constraint fails, none change.`;
+            warnBox.hidden = false;
+            armed = true;
+            submitBtn.textContent = `Confirm update (${rows.length})`;
+            return;
+          }
+          const w = new Writer();
+          w.str(schema.name); w.str(fCol.value); w.val(Number(fType.value), fVal.value);
+          w.str(sCol.value); w.val(Number(sType.value), sVal.value);
+          const res = callWasm(e.web_update_where, w.finish());
+          if (res) {
+            toast('ok', dec.decode(res));
+            closeDrawer();
+            render();
+          }
+        };
+        foot.append(cancel, submitBtn);
+      });
+    }
+
+    // Load sample data (never fails or overwrites if "students" already exists)
+    function loadSampleData() {
+      const overview = getOverviewFromBlood();
+      if (overview.tables.some((t) => t.name === 'students')) {
+        selectedTable = 'students';
+        activeFilter = null;
+        toast('info', 'Table "students" already exists — kept existing data.');
+        render();
+        return;
+      }
+      const ct = new Writer();
+      ct.str('students'); ct.u32(5);
+      ct.str('id'); ct.u8(TAG_INT); ct.u8(FLAG_PK);
+      ct.str('email'); ct.u8(TAG_TEXT); ct.u8(FLAG_UNIQUE);
+      ct.str('name'); ct.u8(TAG_TEXT); ct.u8(FLAG_NOT_NULL);
+      ct.str('grade'); ct.u8(TAG_INT); ct.u8(0);
+      ct.str('note'); ct.u8(TAG_TEXT); ct.u8(0);
+      if (!callWasm(e.web_create_table, ct.finish())) return;
+
+      const sampleRows = [
+        [[TAG_INT, '1'], [TAG_TEXT, 'ada@example.com'], [TAG_TEXT, 'Ada'], [TAG_INT, '95'], [TAG_TEXT, '']],
+        [[TAG_INT, '2'], [TAG_TEXT, 'ben@example.com'], [TAG_TEXT, 'Ben'], [TAG_INT, '88'], [TAG_NULL, '']],
+        [[TAG_INT, '3'], [TAG_TEXT, 'cara@example.com'], [TAG_TEXT, 'தமிழ்'], [TAG_INT, '95'], [TAG_TEXT, 'top student']],
+      ];
+      for (const r of sampleRows) {
+        const iw = new Writer();
+        iw.str('students'); iw.u32(r.length);
+        for (const [t, v] of r) iw.val(t, v);
+        if (!callWasm(e.web_insert, iw.finish())) return;
+      }
+      selectedTable = 'students';
+      activeFilter = null;
+      toast('ok', 'Loaded sample "students" table with 3 rows.');
+      render();
+    }
+
+    $('new-table-btn').addEventListener('click', () => { closeSidebar(); openCreateTableDrawer(); });
+    $('empty-create-btn').addEventListener('click', openCreateTableDrawer);
+    $('load-sample-btn').addEventListener('click', loadSampleData);
+    $('insert-btn').addEventListener('click', openInsertRowDrawer);
+    $('bulk-update-btn').addEventListener('click', openBulkUpdateDrawer);
+
+    render();
+    setTimeout(() => $('boot').classList.add('done'), 260);
   </script>
 </body>
 </html>

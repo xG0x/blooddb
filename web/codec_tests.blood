@@ -175,3 +175,35 @@ test "write_response refuses overflow instead of truncating" {
     let code = write_str_response("too long", mut out.items.slice_mut(0u64, 3u64), false)
     assert code == ERR_OUTPUT_TOO_LARGE
 }
+
+test "decode_update_by_pk and schema/overview encoders" {
+    let raw = build_bytes() { mut b =>
+        push_lp_str(mut b, "students")
+        b.push_byte(TAG_INT)
+        push_lp_str(mut b, "1")
+        push_u32_le(mut b, 2u32)
+        b.push_byte(TAG_INT)
+        push_lp_str(mut b, "1")
+        b.push_byte(TAG_TEXT)
+        push_lp_str(mut b, "தமிழ்")
+    }
+    let req = decode_update_by_pk(raw.view_of())?
+    assert req.table == "students"
+    assert req.pk_value == blooddb.Value.Int { value: 1i64 }
+    assert req.values.len() == 2
+    assert req.values[1] == blooddb.Value.Text { value: "தமிழ்" }
+
+    let overview = encode_tables_overview(["students", "courses"], [3u64, 2u64], 5u64)
+    assert overview.len() > 0u64
+
+    let schema = encode_table_schema(
+        "students",
+        [
+            blooddb.Column { name: "id", col_type: blooddb.ColType.Int },
+            blooddb.Column { name: "name", col_type: blooddb.ColType.Text },
+        ],
+        [blooddb.ColumnConstraints.pk(), blooddb.ColumnConstraints.not_null_only()],
+        3u64,
+    )
+    assert schema.len() > 0u64
+}
